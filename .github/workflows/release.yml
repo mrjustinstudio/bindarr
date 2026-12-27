@@ -176,7 +176,11 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
       digest: ${{ steps.inspect.outputs.digest }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
+      # A tag with a hyphen (v1.0.0-rc1) is a pre-release: it gets its
+      # version tag but not :latest, the release isn't marked Latest and
+      # the Homebrew tap keeps the last full release.
       - name: Resolve version
         id: version
         run: |
@@ -184,6 +188,10 @@ jobs:
           VERSION="${REF#v}"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=$REF" >> "$GITHUB_OUTPUT"
+          case "$REF" in
+            *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;;
+            *)   echo "prerelease=false" >> "$GITHUB_OUTPUT" ;;
+          esac
 
       - name: Download digests
         uses: actions/download-artifact@v8
@@ -206,9 +214,12 @@ jobs:
         working-directory: /tmp/digests
         run: |
           # Each artifact is an empty file named after the digest hex.
-          docker buildx imagetools create \
-            -t "${{ env.IMAGE_REPO }}:${{ steps.version.outputs.version }}" \
-            -t "${{ env.IMAGE_REPO }}:latest" \
+          # :latest only for a full release (no hyphen in the tag).
+          TAGS=(-t "${{ env.IMAGE_REPO }}:${{ steps.version.outputs.version }}")
+          if [ "${{ steps.version.outputs.prerelease }}" != "true" ]; then
+            TAGS+=(-t "${{ env.IMAGE_REPO }}:latest")
+          fi
+          docker buildx imagetools create "${TAGS[@]}" \
             $(printf '${{ env.IMAGE_REPO }}@sha256:%s ' *)
 
       - name: Inspect — capture combined manifest digest
@@ -406,6 +417,8 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.docker.outputs.tag }}
+          prerelease: ${{ contains(needs.docker.outputs.tag, '-') }}
+          make_latest: ${{ !contains(needs.docker.outputs.tag, '-') }}
           files: release-out/*
           append_body: true
           body: |
@@ -517,7 +530,9 @@ jobs:
   tap_sync:
     name: Sync Formula to homebrew-tap
     runs-on: ubuntu-latest
-    needs: [homebrew, release]
+    needs: [docker, homebrew, release]
+    # The tap follows full releases only; a pre-release keeps brew on the last one.
+    if: needs.docker.outputs.prerelease != 'true'
     env:
       DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
     steps:

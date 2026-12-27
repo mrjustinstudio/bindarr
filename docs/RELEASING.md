@@ -34,13 +34,17 @@ Later public changes are commits in the public repository, made with the same id
    date.
 3. Commit, then tag that commit `v<version>` (for example `v0.7.0`) and push the tag.
 
+A tag with a hyphen (`v1.0.0-rc1`) is a pre-release: the image gets its version tag but not
+`latest`, the GitHub release is marked Pre-release instead of Latest, and the Homebrew tap
+stays on the last full release. Any other tag is a full release, marked Latest.
+
 The `Release` workflow (`.github/workflows/release.yml`) then:
 
 - stops if the tag isn't `v` plus the version in `backend/pyproject.toml`, or if the two
   version files disagree;
 - runs ruff, pytest, ESLint and Vitest on the tagged commit, and builds nothing if they fail;
 - builds the amd64 and arm64 images and pushes them to `ghcr.io/mrjustinstudio/bindarr` as
-  `<version>` and `latest`;
+  `<version>`, and as `latest` for a full release;
 - attaches the Python sdist, the Helm chart, the Homebrew formula, the Unraid, CasaOS and
   Umbrel files (Umbrel pinned to the image's version and digest), the changelog and the
   license to the GitHub release;

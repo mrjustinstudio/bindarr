@@ -6,6 +6,10 @@ What changes in each version of Bindarr. The format follows
 
 ## [Unreleased]
 
+### Changed
+- Releases: a tag with a hyphen (`v1.0.0-rc1`) is published as a pre-release and doesn't move
+  the image's `latest` tag or the Homebrew tap.
+
 ## [0.7.0] - 2026-12-27
 
 The first public version, a beta.

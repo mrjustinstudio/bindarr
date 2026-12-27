@@ -1,0 +1,222 @@
+@import 'tailwindcss';
+
+/* Dark mode follows the `dark` class on <html> (theme.js), with the same
+ * selector weight Tailwind 3 gave it. */
+@custom-variant dark (&:is(.dark *));
+
+/* Tailwind 3's colours for the families this app uses, so the update to
+ * Tailwind 4 (whose palette is brighter) leaves every colour as it was.
+ * Teal is Bindarr's own accent (it was in tailwind.config.js). */
+@theme {
+  --color-zinc-50: #fafafa;
+  --color-zinc-100: #f4f4f5;
+  --color-zinc-200: #e4e4e7;
+  --color-zinc-300: #d4d4d8;
+  --color-zinc-400: #a1a1aa;
+  --color-zinc-500: #71717a;
+  --color-zinc-600: #52525b;
+  --color-zinc-700: #3f3f46;
+  --color-zinc-800: #27272a;
+  --color-zinc-900: #18181b;
+  --color-zinc-950: #09090b;
+  --color-amber-50: #fffbeb;
+  --color-amber-100: #fef3c7;
+  --color-amber-200: #fde68a;
+  --color-amber-300: #fcd34d;
+  --color-amber-400: #fbbf24;
+  --color-amber-500: #f59e0b;
+  --color-amber-600: #d97706;
+  --color-amber-700: #b45309;
+  --color-amber-800: #92400e;
+  --color-amber-900: #78350f;
+  --color-amber-950: #451a03;
+  --color-red-50: #fef2f2;
+  --color-red-100: #fee2e2;
+  --color-red-200: #fecaca;
+  --color-red-300: #fca5a5;
+  --color-red-400: #f87171;
+  --color-red-500: #ef4444;
+  --color-red-600: #dc2626;
+  --color-red-700: #b91c1c;
+  --color-red-800: #991b1b;
+  --color-red-900: #7f1d1d;
+  --color-red-950: #450a0a;
+  --color-sky-50: #f0f9ff;
+  --color-sky-100: #e0f2fe;
+  --color-sky-200: #bae6fd;
+  --color-sky-300: #7dd3fc;
+  --color-sky-400: #38bdf8;
+  --color-sky-500: #0ea5e9;
+  --color-sky-600: #0284c7;
+  --color-sky-700: #0369a1;
+  --color-sky-800: #075985;
+  --color-sky-900: #0c4a6e;
+  --color-sky-950: #082f49;
+  --color-gray-50: #f9fafb;
+  --color-gray-100: #f3f4f6;
+  --color-gray-200: #e5e7eb;
+  --color-gray-300: #d1d5db;
+  --color-gray-400: #9ca3af;
+  --color-gray-500: #6b7280;
+  --color-gray-600: #4b5563;
+  --color-gray-700: #374151;
+  --color-gray-800: #1f2937;
+  --color-gray-900: #111827;
+  --color-gray-950: #030712;
+  --color-teal-50: #effcfb;
+  --color-teal-100: #cdf5f3;
+  --color-teal-200: #9beae8;
+  --color-teal-300: #5fd6d6;
+  --color-teal-400: #2db8bd;
+  --color-teal-500: #159aa3;
+  --color-teal-600: #107c87;
+  --color-teal-700: #0e626d;
+  --color-teal-800: #0c4d57;
+  --color-teal-900: #093d47;
+  --color-teal-950: #052830;
+
+  /* Tailwind 3's line heights were fixed sizes, which smaller text inside
+   * kept; Tailwind 4's are ratios, which shrink with it. Fixed sizes keep
+   * badges and buttons the height they were. */
+  --text-xs--line-height: 1rem;
+  --text-sm--line-height: 1.25rem;
+  --text-base--line-height: 1.5rem;
+  --text-lg--line-height: 1.75rem;
+  --text-xl--line-height: 1.75rem;
+  --text-2xl--line-height: 2rem;
+  --text-3xl--line-height: 2.25rem;
+  --text-4xl--line-height: 2.5rem;
+}
+
+/* Tailwind 4 changed a few defaults; these keep the look Tailwind 3 had:
+ * borders without a colour are light grey, not the text colour; text box
+ * hints are grey; buttons show the pointing hand; the "Choose file" button
+ * stays the browser's own (Tailwind 4 strips it to bare text). */
+@layer base {
+  *,
+  ::after,
+  ::before,
+  ::backdrop {
+    border-color: var(--color-gray-200, currentColor);
+  }
+  ::file-selector-button {
+    padding: revert;
+    border: revert;
+    background-color: revert;
+    color: revert;
+  }
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--color-gray-400);
+  }
+  button:not(:disabled),
+  [role='button']:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+/* Mobile UX baselines.
+ *
+ * iOS Safari zooms when a focused <input> has font-size < 16px. We
+ * override below the md breakpoint so form interactions on phones
+ * stay sane. Tailwind's text-sm / text-xs (14px / 12px) on inputs
+ * are the visual default — bumping to 16px just on phones keeps the
+ * layout density on tablet+ but avoids the zoom-on-focus jump.
+ *
+ * Buttons, menus and text boxes are at least 44 px on phones and touch
+ * screens (below), the smallest size that's easy to tap. */
+/* Phones: a quick double tap doesn't zoom the page. Pinch-zoom still
+ * works. `manipulation` allows panning and pinch-zoom but not
+ * double-tap-zoom; set on every element because a scrolling area stops
+ * the page's own value from reaching what's inside it. Anything that
+ * needs its own touch handling overrides this with a class. */
+@layer base {
+  * {
+    touch-action: manipulation;
+  }
+}
+
+/* In the utilities layer, not base: Tailwind 4 puts its classes in real CSS
+ * layers, where a class like text-xs would beat anything in base however
+ * specific. Here the more specific rule wins again, as it did before. */
+@layer utilities {
+
+  @media (max-width: 767px) {
+    input[type='text'],
+    input[type='number'],
+    input[type='url'],
+    input[type='search'],
+    input[type='email'],
+    input[type='password'],
+    textarea,
+    select {
+      font-size: 16px;
+    }
+  }
+
+  @media (max-width: 767px), (pointer: coarse) {
+    button {
+      min-height: 44px;
+      min-width: 44px;
+    }
+    select,
+    textarea,
+    input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='hidden']) {
+      min-height: 44px;
+    }
+    /* Checkboxes in table rows can't grow to 44 px without breaking the
+       rows; 24 px is far easier to hit than the browser's 13 px. */
+    input[type='checkbox'],
+    input[type='radio'] {
+      width: 1.5rem;
+      height: 1.5rem;
+    }
+    /* A checkbox with no words beside it is wrapped in label.tap-area:
+       a 44 px tap area whose negative margin keeps the layout as it was. */
+    .tap-area {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 44px;
+      min-height: 44px;
+      margin: -10px;
+      cursor: pointer;
+    }
+  }
+}
+
+/* space-y-* the Tailwind 3 way: the gap goes above each child but the
+ * first, not below each child but the last. Tailwind 4's way loses the gap
+ * when the first child is inline text (a label's words above its box).
+ * The :where() rule cancels Tailwind 4's gap without outweighing a child's
+ * own margin class, as before. Only the sizes this app uses. */
+@layer utilities {
+  :where(.space-y-0\.5, .space-y-1, .space-y-1\.5, .space-y-2, .space-y-3, .space-y-4, .space-y-6, .space-y-8) > * {
+    margin-block-end: 0;
+  }
+  .space-y-0\.5 > :not([hidden]) ~ :not([hidden]) { margin-top: 0.125rem; margin-bottom: 0; }
+  .space-y-1 > :not([hidden]) ~ :not([hidden]) { margin-top: 0.25rem; margin-bottom: 0; }
+  .space-y-1\.5 > :not([hidden]) ~ :not([hidden]) { margin-top: 0.375rem; margin-bottom: 0; }
+  .space-y-2 > :not([hidden]) ~ :not([hidden]) { margin-top: 0.5rem; margin-bottom: 0; }
+  .space-y-3 > :not([hidden]) ~ :not([hidden]) { margin-top: 0.75rem; margin-bottom: 0; }
+  .space-y-4 > :not([hidden]) ~ :not([hidden]) { margin-top: 1rem; margin-bottom: 0; }
+  .space-y-6 > :not([hidden]) ~ :not([hidden]) { margin-top: 1.5rem; margin-bottom: 0; }
+  .space-y-8 > :not([hidden]) ~ :not([hidden]) { margin-top: 2rem; margin-bottom: 0; }
+}
+
+/* The phone menu (components/NavDrawer.jsx) slides in over a fading
+ * backdrop. */
+@keyframes nav-drawer-in {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(0); }
+}
+@keyframes nav-backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.nav-drawer { animation: nav-drawer-in 200ms ease-out; }
+.nav-backdrop { animation: nav-backdrop-in 200ms ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .nav-drawer,
+  .nav-backdrop { animation: none; }
+}

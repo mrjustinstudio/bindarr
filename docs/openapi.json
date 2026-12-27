@@ -1,0 +1,5938 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Bindarr API",
+    "summary": "Search, add and follow books, and see what Bindarr is downloading.",
+    "description": "Bindarr finds and downloads ebooks, audiobooks, comics and magazines, the way Radarr and Sonarr\ndo for movies and TV. One book can want more than one format at once (the ebook and the\naudiobook of the same title), and each format is grabbed and imported on its own.\n\nThis API is for other apps: request apps like Requestarr, reading apps like Bookend, dashboards\nand scripts. An app can:\n\n- search for books, authors, series and comics, and see which are already in the library,\n- add a book in one or more formats, change what it wants, or remove it,\n- follow authors and series, and refresh them,\n- see the wanted list and start a search,\n- follow downloads, history and the release calendar,\n- read Bindarr's reading lists.\n\n## Signing calls\n\nBindarr starts with no key, and every call is open. Once an admin makes a key, every call\nneeds it.\n\n1. In Bindarr, open Settings, Security, and under API key press Generate API key, then Copy.\n2. Send it on every call in the `X-Api-Key` header. Tools that can't set headers may add\n   `?api_key=` to the address instead.\n\n`GET /api/system/status` never needs a key, for health checks. Regenerating the key in Settings\nstops the old one at once.\n\n## Formats\n\nThe four library routes (`/api/ebooks`, `/api/audiobooks`, `/api/comics`, `/api/magazines`)\nare views of the same books. A book that wants the ebook and the audiobook shows in both, with\nthe same id, and `PATCH` on either changes the same book. Each book has four flags,\n`want_ebook`, `want_audiobook`, `want_comic` and `want_magazine`, and a `status` Bindarr works\nout from them (wanted, downloading, downloaded).\n\n## Errors\n\nErrors come back as JSON with a `detail` message:\n\n```json\n{\"detail\": \"Prowlarr isn't set up. Add it in Settings, Connections.\"}\n```\n\n- `401`: the key is missing or wrong.\n- `404`: no such book, author, series or list.\n- `400`: a needed service (Prowlarr, the download client, ComicVine) isn't set up, or the\n  request doesn't make sense.\n- `422`: a field is missing or has the wrong type; `detail` lists which.\n- `502`: a service Bindarr asked (a metadata site, Prowlarr) failed.\n",
+    "version": "0.7.0"
+  },
+  "servers": [
+    {
+      "url": "{address}",
+      "description": "Your Bindarr",
+      "variables": {
+        "address": {
+          "default": "http://localhost:8000",
+          "description": "Your Bindarr's address, without /api at the end."
+        }
+      }
+    }
+  ],
+  "paths": {
+    "/api/system/status": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Status",
+        "operationId": "status_api_system_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Status Api System Status Get"
+                }
+              }
+            }
+          }
+        },
+        "description": "The app name and version. Never needs a key; use it for health checks."
+      }
+    },
+    "/api/system/health": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Health",
+        "description": "Whether Bindarr can reach Prowlarr and the download client, write its database, and has free disk space in the library.",
+        "operationId": "system_health_api_system_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response System Health Api System Health Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/authors": {
+      "get": {
+        "tags": [
+          "authors"
+        ],
+        "summary": "List authors",
+        "operationId": "list_authors_api_authors_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AuthorOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Authors Api Authors Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "Every author in the library, with how many books they have and whether they're monitored.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/authors/{author_id}": {
+      "get": {
+        "tags": [
+          "authors"
+        ],
+        "summary": "Get an author",
+        "operationId": "get_author_api_authors__author_id__get",
+        "parameters": [
+          {
+            "name": "author_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Author Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "One author.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/authors/{author_id}/books": {
+      "get": {
+        "tags": [
+          "authors"
+        ],
+        "summary": "An author's books in the library",
+        "operationId": "get_author_books_api_authors__author_id__books_get",
+        "parameters": [
+          {
+            "name": "author_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Author Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BookOut"
+                  },
+                  "title": "Response Get Author Books Api Authors  Author Id  Books Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "The author's books in the library, with formats and status.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/authors/{author_id}/refresh": {
+      "post": {
+        "tags": [
+          "authors"
+        ],
+        "summary": "Refresh an author",
+        "description": "Check the metadata sources for the author's books now, and add new ones as wanted if the author is monitored.",
+        "operationId": "refresh_author_api_authors__author_id__refresh_post",
+        "parameters": [
+          {
+            "name": "author_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Author Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Refresh Author Api Authors  Author Id  Refresh Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/books/{book_id}": {
+      "get": {
+        "tags": [
+          "books"
+        ],
+        "summary": "Get a book",
+        "operationId": "get_book_api_books__book_id__get",
+        "parameters": [
+          {
+            "name": "book_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Book Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "One book with every format it wants and has.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/books/{book_id}/files": {
+      "get": {
+        "tags": [
+          "books"
+        ],
+        "summary": "A book's files",
+        "description": "The copies Bindarr has of a book, one per format, with their paths and sizes.",
+        "operationId": "book_files_api_books__book_id__files_get",
+        "parameters": [
+          {
+            "name": "book_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Book Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Book Files Api Books  Book Id  Files Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/books/{book_id}/search-again": {
+      "post": {
+        "tags": [
+          "books"
+        ],
+        "summary": "Report a bad copy and search again",
+        "description": "For when someone reports a copy as bad: the release it came from is blocklisted, the file is deleted (to the recycle bin when one is set), the format stays wanted, and Bindarr searches for another copy right after answering.",
+        "operationId": "search_again_api_books__book_id__search_again_post",
+        "parameters": [
+          {
+            "name": "book_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Book Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BadCopy"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Search Again Api Books  Book Id  Search Again Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/series": {
+      "get": {
+        "tags": [
+          "series"
+        ],
+        "summary": "List series",
+        "operationId": "list_series_api_series_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SeriesOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Series Api Series Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "Every series in the library, with how many books it has and whether it's monitored.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/series/{series_id}": {
+      "get": {
+        "tags": [
+          "series"
+        ],
+        "summary": "Get a series",
+        "operationId": "get_series_api_series__series_id__get",
+        "parameters": [
+          {
+            "name": "series_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Series Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeriesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "One series.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/series/{series_id}/books": {
+      "get": {
+        "tags": [
+          "series"
+        ],
+        "summary": "A series' books",
+        "operationId": "list_series_books_api_series__series_id__books_get",
+        "parameters": [
+          {
+            "name": "series_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Series Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BookOut"
+                  },
+                  "title": "Response List Series Books Api Series  Series Id  Books Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "The series' books in the library, in series order.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/series/{series_id}/refresh": {
+      "post": {
+        "tags": [
+          "series"
+        ],
+        "summary": "Refresh a series",
+        "operationId": "refresh_series_api_series__series_id__refresh_post",
+        "parameters": [
+          {
+            "name": "series_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Series Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Refresh Series Api Series  Series Id  Refresh Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "Look for the series' books now, and add the missing ones as wanted if it's monitored.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/ebooks": {
+      "get": {
+        "tags": [
+          "ebooks"
+        ],
+        "summary": "List books that want the ebook",
+        "operationId": "list_ebooks_api_ebooks_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/BookOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Ebooks Api Ebooks Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "Every book that wants the ebook format, with its status, cover and editions.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "ebooks"
+        ],
+        "summary": "Add a book as a wanted ebook",
+        "operationId": "add_ebook_api_ebooks_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CandidateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "Add a book from a search result (`provider` and `foreign_id` from `GET /api/search`) wanting the ebook. It is monitored, and the next auto-grab sweep looks for it. Adding a book that is already in the library adds the format to it instead of a second copy.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/ebooks/{book_id}": {
+      "get": {
+        "tags": [
+          "ebooks"
+        ],
+        "summary": "Get one ebook",
+        "operationId": "get_ebook_api_ebooks__book_id__get",
+        "parameters": [
+          {
+            "name": "book_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Book Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "One book, with its editions (the files Bindarr has) and active downloads.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "ebooks"
+        ],
+        "summary": "Change a ebook",
+        "operationId": "update_ebook_api_ebooks__book_id__patch",
+        "parameters": [
+          {
+            "name": "book_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Book Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BookUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "Change what a book wants or whether it is monitored, for example `{\"want_audiobook\": true}` to want the audiobook too. Only the fields sent change.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "ebooks"
+        ],
+        "summary": "Stop wanting the ebook",
+        "operationId": "delete_ebook_api_ebooks__book_id__delete",
+        "parameters": [
+          {
+            "name": "book_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Book Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "The book stops wanting the ebook. If it then wants no format and has no files, it is removed from Bindarr (and a reading list won't add it again). Files on disk are never deleted here.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/ebooks/{book_id}/releases": {
+      "get": {
+        "tags": [
+          "ebooks"
+        ],
+        "summary": "Search releases for a ebook",
+        "operationId": "search_ebook_releases_api_ebooks__book_id__releases_get",
+        "parameters": [
+          {
+            "name": "book_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Book Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Release"
+                  },
+                  "title": "Response Search Ebook Releases Api Ebooks  Book Id  Releases Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "Ask Prowlarr for releases of this book in the ebook format, scored against the quality profile, best first. Needs Prowlarr.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/ebooks/{book_id}/grab": {
+      "post": {
+        "tags": [
+          "ebooks"
+        ],
+        "summary": "Grab a ebook release",
+        "operationId": "grab_ebook_release_api_ebooks__book_id__grab_post",
+        "parameters": [
+          {
+            "name": "book_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Book Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrabIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Grab Ebook Release Api Ebooks  Book Id  Grab Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "Send one release from the releases list to the download client. Needs a download client.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/audiobooks": {
+      "get": {
+        "tags": [
+          "audiobooks"
+        ],
+        "summary": "List books that want the audiobook",
+        "operationId": "list_audiobooks_api_audiobooks_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/BookOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Audiobooks Api Audiobooks Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "Every book that wants the audiobook format, with its status, cover and editions.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "audiobooks"
+        ],
+        "summary": "Add a book as a wanted audiobook",
+        "operationId": "add_audiobook_api_audiobooks_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CandidateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "Add a book from a search result (`provider` and `foreign_id` from `GET /api/search`) wanting the audiobook. It is monitored, and the next auto-grab sweep looks for it. Adding a book that is already in the library adds the format to it instead of a second copy.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/audiobooks/{book_id}": {
+      "get": {
+        "tags": [
+          "audiobooks"
+        ],
+        "summary": "Get one audiobook",
+        "operationId": "get_audiobook_api_audiobooks__book_id__get",
+        "parameters": [
+          {
+            "name": "book_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Book Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "One book, with its editions (the files Bindarr has) and active downloads.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "audiobooks"
+        ],
+        "summary": "Change a audiobook",
+        "operationId": "update_audiobook_api_audiobooks__book_id__patch",
+        "parameters": [
+          {
+            "name": "book_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Book Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BookUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "Change what a book wants or whether it is monitored, for example `{\"want_audiobook\": true}` to want the audiobook too. Only the fields sent change.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "audiobooks"
+        ],
+        "summary": "Stop wanting the audiobook",
+        "operationId": "delete_audiobook_api_audiobooks__book_id__delete",
+        "parameters": [
+          {
+            "name": "book_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Book Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "The book stops wanting the audiobook. If it then wants no format and has no files, it is removed from Bindarr (and a reading list won't add it again). Files on disk are never deleted here.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/audiobooks/{book_id}/releases": {
+      "get": {
+        "tags": [
+          "audiobooks"
+        ],
+        "summary": "Search releases for a audiobook",
+        "operationId": "search_audiobook_releases_api_audiobooks__book_id__releases_get",
+        "parameters": [
+          {
+            "name": "book_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Book Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Release"
+                  },
+                  "title": "Response Search Audiobook Releases Api Audiobooks  Book Id  Releases Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "Ask Prowlarr for releases of this book in the audiobook format, scored against the quality profile, best first. Needs Prowlarr.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/audiobooks/{book_id}/grab": {
+      "post": {
+        "tags": [
+          "audiobooks"
+        ],
+        "summary": "Grab a audiobook release",
+        "operationId": "grab_audiobook_release_api_audiobooks__book_id__grab_post",
+        "parameters": [
+          {
+            "name": "book_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Book Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrabIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Grab Audiobook Release Api Audiobooks  Book Id  Grab Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "Send one release from the releases list to the download client. Needs a download client.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/comics": {
+      "get": {
+        "tags": [
+          "comics"
+        ],
+        "summary": "List books that want the comic",
+        "operationId": "list_comics_api_comics_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/BookOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Comics Api Comics Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "Every book that wants the comic format, with its status, cover and editions.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "comics"
+        ],
+        "summary": "Add a book as a wanted comic",
+        "operationId": "add_comic_api_comics_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CandidateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "Add a book from a search result (`provider` and `foreign_id` from `GET /api/search`) wanting the comic. It is monitored, and the next auto-grab sweep looks for it. Adding a book that is already in the library adds the format to it instead of a second copy.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/comics/{book_id}": {
+      "get": {
+        "tags": [
+          "comics"
+        ],
+        "summary": "Get one comic",
+        "operationId": "get_comic_api_comics__book_id__get",
+        "parameters": [
+          {
+            "name": "book_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Book Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "One book, with its editions (the files Bindarr has) and active downloads.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "comics"
+        ],
+        "summary": "Change a comic",
+        "operationId": "update_comic_api_comics__book_id__patch",
+        "parameters": [
+          {
+            "name": "book_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Book Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BookUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "Change what a book wants or whether it is monitored, for example `{\"want_audiobook\": true}` to want the audiobook too. Only the fields sent change.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "comics"
+        ],
+        "summary": "Stop wanting the comic",
+        "operationId": "delete_comic_api_comics__book_id__delete",
+        "parameters": [
+          {
+            "name": "book_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Book Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "The book stops wanting the comic. If it then wants no format and has no files, it is removed from Bindarr (and a reading list won't add it again). Files on disk are never deleted here.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/comics/{book_id}/releases": {
+      "get": {
+        "tags": [
+          "comics"
+        ],
+        "summary": "Search releases for a comic",
+        "operationId": "search_comic_releases_api_comics__book_id__releases_get",
+        "parameters": [
+          {
+            "name": "book_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Book Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Release"
+                  },
+                  "title": "Response Search Comic Releases Api Comics  Book Id  Releases Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "Ask Prowlarr for releases of this book in the comic format, scored against the quality profile, best first. Needs Prowlarr.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/comics/{book_id}/grab": {
+      "post": {
+        "tags": [
+          "comics"
+        ],
+        "summary": "Grab a comic release",
+        "operationId": "grab_comic_release_api_comics__book_id__grab_post",
+        "parameters": [
+          {
+            "name": "book_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Book Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrabIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Grab Comic Release Api Comics  Book Id  Grab Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "Send one release from the releases list to the download client. Needs a download client.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/comicvine/search": {
+      "get": {
+        "tags": [
+          "comicvine"
+        ],
+        "summary": "Search comic runs",
+        "operationId": "search_runs_api_comicvine_search_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 200,
+              "title": "Q"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Search Runs Api Comicvine Search Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "Search ComicVine for comic runs (volumes). Needs a ComicVine key in Bindarr.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/comicvine/volume/{volume_id}": {
+      "get": {
+        "tags": [
+          "comicvine"
+        ],
+        "summary": "A comic run",
+        "operationId": "volume_page_api_comicvine_volume__volume_id__get",
+        "parameters": [
+          {
+            "name": "volume_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Volume Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Volume Page Api Comicvine Volume  Volume Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "One run with its issues, each marked with the library's copy.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/comicvine/issue/{issue_id}": {
+      "get": {
+        "tags": [
+          "comicvine"
+        ],
+        "summary": "A comic issue",
+        "operationId": "issue_page_api_comicvine_issue__issue_id__get",
+        "parameters": [
+          {
+            "name": "issue_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Issue Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Issue Page Api Comicvine Issue  Issue Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "One issue, with the library's copy.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/comicvine/arc/{arc_id}": {
+      "get": {
+        "tags": [
+          "comicvine"
+        ],
+        "summary": "A story arc",
+        "operationId": "arc_page_api_comicvine_arc__arc_id__get",
+        "parameters": [
+          {
+            "name": "arc_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Arc Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Arc Page Api Comicvine Arc  Arc Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "One story arc with its issues in reading order, each marked with the library's copy.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/comicvine/person/{person_id}": {
+      "get": {
+        "tags": [
+          "comicvine"
+        ],
+        "summary": "A comic creator",
+        "operationId": "person_page_api_comicvine_person__person_id__get",
+        "parameters": [
+          {
+            "name": "person_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Person Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Person Page Api Comicvine Person  Person Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "One writer or artist, with the runs they worked on.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/comicvine/want": {
+      "post": {
+        "tags": [
+          "comicvine"
+        ],
+        "summary": "Want a run, arc or issue",
+        "description": "Want a whole run (and follow it for new issues), a story arc's issues, or one issue. `target` is ComicVine's own id: `4050-<id>` for a run, `4045-<id>` for a story arc, `4000-<id>` for an issue.",
+        "operationId": "want_api_comicvine_want_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WantBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Want Api Comicvine Want Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/comicvine/progress": {
+      "post": {
+        "tags": [
+          "comicvine"
+        ],
+        "summary": "How far along a comic is",
+        "description": "For a series or a list of books: how many issues there are, how many are wanted, downloading and in the library.",
+        "operationId": "progress_api_comicvine_progress_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProgressBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Progress Api Comicvine Progress Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/magazines": {
+      "get": {
+        "tags": [
+          "magazines"
+        ],
+        "summary": "List books that want the magazine",
+        "operationId": "list_magazines_api_magazines_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/BookOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Magazines Api Magazines Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "Every book that wants the magazine format, with its status, cover and editions.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "magazines"
+        ],
+        "summary": "Add a book as a wanted magazine",
+        "operationId": "add_magazine_api_magazines_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CandidateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "Add a book from a search result (`provider` and `foreign_id` from `GET /api/search`) wanting the magazine. It is monitored, and the next auto-grab sweep looks for it. Adding a book that is already in the library adds the format to it instead of a second copy.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/magazines/{book_id}": {
+      "get": {
+        "tags": [
+          "magazines"
+        ],
+        "summary": "Get one magazine",
+        "operationId": "get_magazine_api_magazines__book_id__get",
+        "parameters": [
+          {
+            "name": "book_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Book Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "One book, with its editions (the files Bindarr has) and active downloads.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "magazines"
+        ],
+        "summary": "Change a magazine",
+        "operationId": "update_magazine_api_magazines__book_id__patch",
+        "parameters": [
+          {
+            "name": "book_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Book Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BookUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "Change what a book wants or whether it is monitored, for example `{\"want_audiobook\": true}` to want the audiobook too. Only the fields sent change.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "magazines"
+        ],
+        "summary": "Stop wanting the magazine",
+        "operationId": "delete_magazine_api_magazines__book_id__delete",
+        "parameters": [
+          {
+            "name": "book_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Book Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "The book stops wanting the magazine. If it then wants no format and has no files, it is removed from Bindarr (and a reading list won't add it again). Files on disk are never deleted here.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/magazines/{book_id}/releases": {
+      "get": {
+        "tags": [
+          "magazines"
+        ],
+        "summary": "Search releases for a magazine",
+        "operationId": "search_magazine_releases_api_magazines__book_id__releases_get",
+        "parameters": [
+          {
+            "name": "book_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Book Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Release"
+                  },
+                  "title": "Response Search Magazine Releases Api Magazines  Book Id  Releases Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "Ask Prowlarr for releases of this book in the magazine format, scored against the quality profile, best first. Needs Prowlarr.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/magazines/{book_id}/grab": {
+      "post": {
+        "tags": [
+          "magazines"
+        ],
+        "summary": "Grab a magazine release",
+        "operationId": "grab_magazine_release_api_magazines__book_id__grab_post",
+        "parameters": [
+          {
+            "name": "book_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Book Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrabIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Grab Magazine Release Api Magazines  Book Id  Grab Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "Send one release from the releases list to the download client. Needs a download client.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/search/match": {
+      "post": {
+        "tags": [
+          "search"
+        ],
+        "summary": "Find the library's copy of many books",
+        "description": "Send up to 100 books (title, author, ISBN or provider id); get back, in the same order, the library's copy of each, or null.",
+        "operationId": "match_api_search_match_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MatchBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Match Api Search Match Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/search": {
+      "get": {
+        "tags": [
+          "search"
+        ],
+        "summary": "Search for books",
+        "description": "Search the metadata sources for a book by title, author or ISBN. `format` picks the sources (comics ask ComicVine first). With `with_library=true` each result says whether the library already has it.",
+        "operationId": "search_api_search_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 2,
+              "title": "Q"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Format"
+            }
+          },
+          {
+            "name": "provider",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Provider"
+            }
+          },
+          {
+            "name": "with_library",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "With Library"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Search Api Search Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/search/author": {
+      "get": {
+        "tags": [
+          "search"
+        ],
+        "summary": "An author's books",
+        "description": "Every book by one author from the metadata sources, each marked with the library's copy, for an author page in a request app.",
+        "operationId": "author_books_api_search_author_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 255,
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Author Books Api Search Author Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/search/series": {
+      "get": {
+        "tags": [
+          "search"
+        ],
+        "summary": "Find series",
+        "description": "The series a search is about, at most three, best match first.",
+        "operationId": "find_series_api_search_series_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 255,
+              "title": "Q"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Find Series Api Search Series Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/search/series/{series_id}": {
+      "get": {
+        "tags": [
+          "search"
+        ],
+        "summary": "One series",
+        "description": "One series by its id from `GET /api/search/series`, with its books in order and the library's copy of each.",
+        "operationId": "one_series_api_search_series__series_id__get",
+        "parameters": [
+          {
+            "name": "series_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "exclusiveMaximum": 2147483648,
+              "exclusiveMinimum": 0,
+              "title": "Series Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response One Series Api Search Series  Series Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/search/lookup": {
+      "get": {
+        "tags": [
+          "search"
+        ],
+        "summary": "Look one book up",
+        "description": "One book by its `provider` and `foreign_id`, with the library's copy of it if there is one.",
+        "operationId": "lookup_api_search_lookup_get",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "title": "Provider"
+            }
+          },
+          {
+            "name": "foreign_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "title": "Foreign Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Lookup Api Search Lookup Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/queue": {
+      "get": {
+        "tags": [
+          "queue"
+        ],
+        "summary": "List downloads",
+        "description": "Grabs Bindarr has made, newest first, with their status (grabbed, importing, imported, failed). Filter by status.",
+        "operationId": "list_queue_api_queue_get",
+        "parameters": [
+          {
+            "name": "book_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Book Id"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/GrabStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 100,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "newest",
+              "title": "Order"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/GrabOut"
+                  },
+                  "title": "Response List Queue Api Queue Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/queue/active": {
+      "get": {
+        "tags": [
+          "queue"
+        ],
+        "summary": "Downloads in progress",
+        "description": "Downloads still in the download client, with progress, speed and time left.",
+        "operationId": "list_active_api_queue_active_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ActiveGrabOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Active Api Queue Active Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/wanted": {
+      "get": {
+        "tags": [
+          "wanted"
+        ],
+        "summary": "The wanted list",
+        "description": "Monitored books still missing a format they want. Filter by format and status; paged.",
+        "operationId": "list_wanted_api_wanted_get",
+        "parameters": [
+          {
+            "name": "formats",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Formats"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/BookStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "added_desc",
+              "title": "Sort"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BookOut"
+                  },
+                  "title": "Response List Wanted Api Wanted Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/wanted/bulk/search": {
+      "post": {
+        "tags": [
+          "wanted"
+        ],
+        "summary": "Search now",
+        "description": "Run the auto-grab for these books now instead of waiting for the next sweep. With `background=true` the call returns at once.",
+        "operationId": "bulk_search_api_wanted_bulk_search_post",
+        "parameters": [
+          {
+            "name": "background",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Background"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkBooks"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Bulk Search Api Wanted Bulk Search Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/import-lists": {
+      "get": {
+        "tags": [
+          "import-lists"
+        ],
+        "summary": "List reading lists",
+        "operationId": "list_lists_api_import_lists_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ImportListOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Lists Api Import Lists Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "The reading lists Bindarr follows, with their kind, shelf, formats and last check.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/import-lists/{list_id}/items": {
+      "get": {
+        "tags": [
+          "import-lists"
+        ],
+        "summary": "A reading list's books",
+        "operationId": "list_items_api_import_lists__list_id__items_get",
+        "parameters": [
+          {
+            "name": "list_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "List Id"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ImportListItemOut"
+                  },
+                  "title": "Response List Items Api Import Lists  List Id  Items Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "The books on one reading list and what happened to each: added, already in the library, waiting, not found, or skipped because it was deleted.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/calendar": {
+      "get": {
+        "tags": [
+          "calendar"
+        ],
+        "summary": "Release calendar",
+        "description": "Books with a publication date between `from` and `to` (YYYY-MM-DD).",
+        "operationId": "calendar_api_calendar_get",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To"
+            }
+          },
+          {
+            "name": "monitored_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Monitored Only"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BookOut"
+                  },
+                  "title": "Response Calendar Api Calendar Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/calendar/feed.ics": {
+      "get": {
+        "tags": [
+          "calendar"
+        ],
+        "summary": "Calendar feed",
+        "description": "The same dates as an iCalendar feed, for a calendar app to subscribe to.",
+        "operationId": "calendar_ics_api_calendar_feed_ics_get",
+        "parameters": [
+          {
+            "name": "monitored_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Monitored Only"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/history": {
+      "get": {
+        "tags": [
+          "history"
+        ],
+        "summary": "History",
+        "description": "Every grab and import, newest first, with the release, indexer and outcome. Paged.",
+        "operationId": "list_history_api_history_get",
+        "parameters": [
+          {
+            "name": "book_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Book Id"
+            }
+          },
+          {
+            "name": "author_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Author Id"
+            }
+          },
+          {
+            "name": "series_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Series Id"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/GrabStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 2000,
+              "minimum": 1,
+              "default": 200,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/HistoryRow"
+                  },
+                  "title": "Response List History Api History Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ActiveGrabOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "book_id": {
+            "type": "integer",
+            "title": "Book Id"
+          },
+          "book_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Book Title"
+          },
+          "book_author": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Book Author"
+          },
+          "book_cover_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Book Cover Url"
+          },
+          "release_title": {
+            "type": "string",
+            "title": "Release Title"
+          },
+          "info_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Info Hash"
+          },
+          "indexer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Indexer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/GrabStatus"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "imported_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported At"
+          },
+          "progress": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Progress"
+          },
+          "client_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client State"
+          },
+          "completed": {
+            "type": "boolean",
+            "title": "Completed",
+            "default": false
+          },
+          "download_speed_bytes_sec": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Download Speed Bytes Sec"
+          },
+          "eta_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eta Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "book_id",
+          "book_title",
+          "book_author",
+          "book_cover_url",
+          "release_title",
+          "info_hash",
+          "indexer",
+          "status",
+          "error",
+          "created_at",
+          "imported_at"
+        ],
+        "title": "ActiveGrabOut"
+      },
+      "AuthorOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "monitored": {
+            "type": "boolean",
+            "title": "Monitored"
+          },
+          "book_count": {
+            "type": "integer",
+            "title": "Book Count"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "title": "Size Bytes",
+            "default": 0
+          },
+          "last_refreshed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Refreshed At"
+          },
+          "last_refresh_added": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Refresh Added"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "monitored",
+          "book_count"
+        ],
+        "title": "AuthorOut"
+      },
+      "BadCopy": {
+        "properties": {
+          "format": {
+            "$ref": "#/components/schemas/MediaFormat"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "format"
+        ],
+        "title": "BadCopy"
+      },
+      "BookOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "author_id": {
+            "type": "integer",
+            "title": "Author Id"
+          },
+          "author": {
+            "type": "string",
+            "title": "Author"
+          },
+          "author_monitored": {
+            "type": "boolean",
+            "title": "Author Monitored"
+          },
+          "cover_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Url"
+          },
+          "isbn13": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Isbn13"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "monitored": {
+            "type": "boolean",
+            "title": "Monitored"
+          },
+          "want_ebook": {
+            "type": "boolean",
+            "title": "Want Ebook"
+          },
+          "want_audiobook": {
+            "type": "boolean",
+            "title": "Want Audiobook"
+          },
+          "want_comic": {
+            "type": "boolean",
+            "title": "Want Comic"
+          },
+          "want_magazine": {
+            "type": "boolean",
+            "title": "Want Magazine"
+          },
+          "has_ebook": {
+            "type": "boolean",
+            "title": "Has Ebook"
+          },
+          "has_audiobook": {
+            "type": "boolean",
+            "title": "Has Audiobook"
+          },
+          "has_comic": {
+            "type": "boolean",
+            "title": "Has Comic"
+          },
+          "has_magazine": {
+            "type": "boolean",
+            "title": "Has Magazine"
+          },
+          "status": {
+            "$ref": "#/components/schemas/BookStatus"
+          },
+          "series_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Series Id"
+          },
+          "series_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Series Name"
+          },
+          "series_position": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Series Position"
+          },
+          "published_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published Date"
+          },
+          "publisher": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publisher"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "page_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Count"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "field_locks": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Field Locks",
+            "default": []
+          },
+          "searches": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SearchOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Searches"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "author_id",
+          "author",
+          "author_monitored",
+          "cover_url",
+          "isbn13",
+          "description",
+          "monitored",
+          "want_ebook",
+          "want_audiobook",
+          "want_comic",
+          "want_magazine",
+          "has_ebook",
+          "has_audiobook",
+          "has_comic",
+          "has_magazine",
+          "status",
+          "series_id",
+          "series_name",
+          "series_position",
+          "published_date",
+          "publisher",
+          "language",
+          "page_count",
+          "created_at"
+        ],
+        "title": "BookOut"
+      },
+      "BookStatus": {
+        "type": "string",
+        "enum": [
+          "wanted",
+          "downloading",
+          "downloaded",
+          "missing"
+        ],
+        "title": "BookStatus"
+      },
+      "BookUpdate": {
+        "properties": {
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "monitored": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monitored"
+          },
+          "want_ebook": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Want Ebook"
+          },
+          "want_audiobook": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Want Audiobook"
+          },
+          "want_comic": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Want Comic"
+          },
+          "want_magazine": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Want Magazine"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cover_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Url"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "series_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Series Name"
+          },
+          "series_position": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Series Position"
+          },
+          "clear_series": {
+            "type": "boolean",
+            "title": "Clear Series",
+            "default": false
+          },
+          "field_locks": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field Locks"
+          }
+        },
+        "type": "object",
+        "title": "BookUpdate"
+      },
+      "BulkBooks": {
+        "properties": {
+          "book_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Book Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "book_ids"
+        ],
+        "title": "BulkBooks"
+      },
+      "CandidateIn": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "foreign_id": {
+            "type": "string",
+            "title": "Foreign Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "authors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Authors",
+            "default": []
+          },
+          "series": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Series"
+          },
+          "series_position": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Series Position"
+          },
+          "series_foreign_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Series Foreign Id"
+          },
+          "isbn13": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Isbn13"
+          },
+          "cover_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Url"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "published_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published Date"
+          },
+          "publisher": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publisher"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "page_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Count"
+          },
+          "also_audiobook": {
+            "type": "boolean",
+            "title": "Also Audiobook",
+            "default": false
+          },
+          "also_ebook": {
+            "type": "boolean",
+            "title": "Also Ebook",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "foreign_id",
+          "title"
+        ],
+        "title": "CandidateIn"
+      },
+      "GrabIn": {
+        "properties": {
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "magnet_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Magnet Url"
+          },
+          "download_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Download Url"
+          },
+          "indexer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Indexer"
+          },
+          "protocol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Protocol"
+          }
+        },
+        "type": "object",
+        "title": "GrabIn"
+      },
+      "GrabOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "book_id": {
+            "type": "integer",
+            "title": "Book Id"
+          },
+          "book_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Book Title"
+          },
+          "book_author": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Book Author"
+          },
+          "book_cover_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Book Cover Url"
+          },
+          "release_title": {
+            "type": "string",
+            "title": "Release Title"
+          },
+          "info_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Info Hash"
+          },
+          "indexer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Indexer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/GrabStatus"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "imported_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "book_id",
+          "book_title",
+          "book_author",
+          "book_cover_url",
+          "release_title",
+          "info_hash",
+          "indexer",
+          "status",
+          "error",
+          "created_at",
+          "imported_at"
+        ],
+        "title": "GrabOut"
+      },
+      "GrabStatus": {
+        "type": "string",
+        "enum": [
+          "grabbed",
+          "importing",
+          "imported",
+          "failed"
+        ],
+        "title": "GrabStatus"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "HistoryRow": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "book_id": {
+            "type": "integer",
+            "title": "Book Id"
+          },
+          "book_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Book Title"
+          },
+          "book_author": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Book Author"
+          },
+          "book_cover_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Book Cover Url"
+          },
+          "release_title": {
+            "type": "string",
+            "title": "Release Title"
+          },
+          "format": {
+            "$ref": "#/components/schemas/MediaFormat"
+          },
+          "indexer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Indexer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/GrabStatus"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "imported_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported At"
+          },
+          "event_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Event At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "book_id",
+          "book_title",
+          "book_author",
+          "book_cover_url",
+          "release_title",
+          "format",
+          "indexer",
+          "status",
+          "error",
+          "created_at",
+          "imported_at",
+          "event_at"
+        ],
+        "title": "HistoryRow"
+      },
+      "ImportListItemOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "author": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author"
+          },
+          "isbn13": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Isbn13"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "book_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Book Id"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "attempts": {
+            "type": "integer",
+            "title": "Attempts"
+          },
+          "first_seen_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Seen At"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "author",
+          "isbn13",
+          "status",
+          "book_id",
+          "note",
+          "attempts",
+          "first_seen_at",
+          "updated_at"
+        ],
+        "title": "ImportListItemOut"
+      },
+      "ImportListOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "shelf": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shelf"
+          },
+          "want_ebook": {
+            "type": "boolean",
+            "title": "Want Ebook"
+          },
+          "want_audiobook": {
+            "type": "boolean",
+            "title": "Want Audiobook"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "last_synced_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Synced At"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_added": {
+            "type": "integer",
+            "title": "Last Added"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Counts"
+          },
+          "retired": {
+            "type": "boolean",
+            "title": "Retired",
+            "default": false
+          },
+          "api_key_set": {
+            "type": "boolean",
+            "title": "Api Key Set",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "source",
+          "shelf",
+          "want_ebook",
+          "want_audiobook",
+          "enabled",
+          "created_at",
+          "last_synced_at",
+          "last_error",
+          "last_added",
+          "counts"
+        ],
+        "title": "ImportListOut"
+      },
+      "MatchBody": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MatchItem"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "title": "MatchBody"
+      },
+      "MatchItem": {
+        "properties": {
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "foreign_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Foreign Id"
+          },
+          "isbn13": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 13
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Isbn13"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "author": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author"
+          }
+        },
+        "type": "object",
+        "title": "MatchItem"
+      },
+      "MediaFormat": {
+        "type": "string",
+        "enum": [
+          "ebook",
+          "audiobook",
+          "comic",
+          "magazine"
+        ],
+        "title": "MediaFormat"
+      },
+      "ProgressBody": {
+        "properties": {
+          "series_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Series Id"
+          },
+          "book_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "maxItems": 2000,
+            "title": "Book Ids"
+          }
+        },
+        "type": "object",
+        "title": "ProgressBody"
+      },
+      "Release": {
+        "properties": {
+          "guid": {
+            "type": "string",
+            "title": "Guid"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "indexer": {
+            "type": "string",
+            "title": "Indexer"
+          },
+          "protocol": {
+            "type": "string",
+            "title": "Protocol"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "title": "Size Bytes",
+            "default": 0
+          },
+          "seeders": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seeders"
+          },
+          "leechers": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leechers"
+          },
+          "publish_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publish Date"
+          },
+          "download_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Download Url"
+          },
+          "magnet_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Magnet Url"
+          },
+          "info_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Info Hash"
+          },
+          "categories": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Categories"
+          }
+        },
+        "type": "object",
+        "required": [
+          "guid",
+          "title",
+          "indexer",
+          "protocol"
+        ],
+        "title": "Release"
+      },
+      "SearchOut": {
+        "properties": {
+          "format": {
+            "type": "string",
+            "title": "Format"
+          },
+          "looking": {
+            "type": "boolean",
+            "title": "Looking"
+          },
+          "last_searched_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Searched At"
+          },
+          "misses": {
+            "type": "integer",
+            "title": "Misses"
+          }
+        },
+        "type": "object",
+        "required": [
+          "format",
+          "looking",
+          "last_searched_at",
+          "misses"
+        ],
+        "title": "SearchOut"
+      },
+      "SeriesOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "author_id": {
+            "type": "integer",
+            "title": "Author Id"
+          },
+          "author": {
+            "type": "string",
+            "title": "Author"
+          },
+          "monitored": {
+            "type": "boolean",
+            "title": "Monitored"
+          },
+          "book_count": {
+            "type": "integer",
+            "title": "Book Count"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "title": "Size Bytes",
+            "default": 0
+          },
+          "metadata_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metadata Provider"
+          },
+          "foreign_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Foreign Id"
+          },
+          "last_refreshed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Refreshed At"
+          },
+          "last_refresh_added": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Refresh Added"
+          },
+          "last_refresh_linked": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Refresh Linked"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "author_id",
+          "author",
+          "monitored",
+          "book_count",
+          "metadata_provider",
+          "foreign_id"
+        ],
+        "title": "SeriesOut"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "WantBody": {
+        "properties": {
+          "target": {
+            "type": "string",
+            "pattern": "^(4050|4045|4000)-\\d{1,10}$",
+            "title": "Target"
+          }
+        },
+        "type": "object",
+        "required": [
+          "target"
+        ],
+        "title": "WantBody"
+      }
+    },
+    "securitySchemes": {
+      "ApiKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Api-Key",
+        "description": "The key from Settings, Security, API key. Only needed once a key has been made."
+      },
+      "ApiKeyQuery": {
+        "type": "apiKey",
+        "in": "query",
+        "name": "api_key",
+        "description": "The same key in the address, for tools that can't set headers."
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "system",
+      "description": "Is Bindarr up, and can it reach its services."
+    },
+    {
+      "name": "authors",
+      "description": "Authors in the library. A monitored author's new books are added by themselves."
+    },
+    {
+      "name": "books",
+      "description": "One book, whatever its formats."
+    },
+    {
+      "name": "series",
+      "description": "Series in the library. A monitored series' new books are added by themselves."
+    },
+    {
+      "name": "ebooks",
+      "description": "The ebook view of the library."
+    },
+    {
+      "name": "audiobooks",
+      "description": "The audiobook view of the library."
+    },
+    {
+      "name": "comics",
+      "description": "The comic view of the library. Each issue is one book."
+    },
+    {
+      "name": "comicvine",
+      "description": "Comic runs, issues, story arcs and creators from ComicVine (needs a ComicVine key in Bindarr)."
+    },
+    {
+      "name": "magazines",
+      "description": "The magazine view of the library. Each issue is one book."
+    },
+    {
+      "name": "search",
+      "description": "Look books, authors and series up in the metadata sources, with the library's copy of each."
+    },
+    {
+      "name": "queue",
+      "description": "Downloads Bindarr has sent to the download client."
+    },
+    {
+      "name": "wanted",
+      "description": "Books still missing a format they want."
+    },
+    {
+      "name": "import-lists",
+      "description": "Reading lists Bindarr follows (Goodreads, Open Library, Hardcover, CSV exports)."
+    },
+    {
+      "name": "calendar",
+      "description": "Books by publication date."
+    },
+    {
+      "name": "history",
+      "description": "Every grab and import, newest first."
+    }
+  ]
+}

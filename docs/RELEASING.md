@@ -1,0 +1,71 @@
+# Releasing Bindarr
+
+## The first public commit
+
+The public repository (github.com/mrjustinstudio/bindarr) starts with one clean commit, made
+from the private repository with its `scripts/public-tree.sh`. That script isn't in the
+public tree, and neither is anything else listed in `.public-exclude`. Never make the public
+repository from a plain copy of a working folder.
+
+1. In the private repository, commit everything on `main` and check that the tests pass.
+2. Make the tree, check it and commit it as the studio:
+
+   ```sh
+   scripts/public-tree.sh ../bindarr-public --commit
+   ```
+
+   The script stops if the working tree isn't clean, if an excluded path is left, or if it
+   finds the owner's names. The commit's author and committer are both
+   `Mr. Justin Studio <hello@mrjustin.studio>`, whatever this machine's git identity is. The
+   script checks that before it finishes.
+3. Create the empty public repository on GitHub (no README, no license), then push:
+
+   ```sh
+   git -C ../bindarr-public remote add origin git@github.com:mrjustinstudio/bindarr.git
+   git -C ../bindarr-public push -u origin main
+   ```
+
+Later public changes are commits in the public repository, made with the same identity.
+
+## A release
+
+1. Set the version in `backend/pyproject.toml` and `frontend/package.json` (they must match).
+2. In `CHANGELOG.md`, move the `[Unreleased]` notes under the new version and give it today's
+   date.
+3. Commit, then tag that commit `v<version>` (for example `v0.7.0`) and push the tag.
+
+The `Release` workflow (`.github/workflows/release.yml`) then:
+
+- stops if the tag isn't `v` plus the version in `backend/pyproject.toml`, or if the two
+  version files disagree;
+- runs ruff, pytest, ESLint and Vitest on the tagged commit, and builds nothing if they fail;
+- builds the amd64 and arm64 images and pushes them to `ghcr.io/mrjustinstudio/bindarr` as
+  `<version>` and `latest`;
+- attaches the Python sdist, the Helm chart, the Homebrew formula, the Unraid, CasaOS and
+  Umbrel files (Umbrel pinned to the image's version and digest), the changelog and the
+  license to the GitHub release;
+- publishes the Helm chart to the `gh-pages` branch, and the formula to the tap repository
+  when its deploy key is set.
+
+Afterwards, `scripts/verify-release.sh` checks what a new user would see (anonymous image
+pull, Helm repo, Homebrew tap).
+
+## Owner steps after the first release
+
+The first release creates some things that only the owner can finish on GitHub:
+
+1. **Make the image public.** The first push creates the `bindarr` package under the
+   organisation as private. In GitHub, open the organisation's **Packages → bindarr →
+   Package settings** and set the visibility to **Public**. Until then, `docker pull` asks
+   for a sign-in.
+2. **Turn on GitHub Pages for the Helm chart.** After the first release has made the
+   `gh-pages` branch, open the repository's **Settings → Pages** and choose **Deploy from a
+   branch**, branch `gh-pages`, folder `/ (root)`. Then
+   `helm repo add bindarr https://mrjustinstudio.github.io/bindarr` works.
+3. **Create the Homebrew tap.** Create the public repository `mrjustinstudio/homebrew-tap`
+   and copy `packaging/homebrew-tap/` into it as its first commit (the same studio identity).
+   Make an SSH key pair, add the public half to that repository as a deploy key with write
+   access, and add the private half to the bindarr repository as the Actions secret
+   `HOMEBREW_TAP_DEPLOY_KEY`. Later releases then update the formula there by themselves.
+   Without the secret the release skips this step and only attaches the formula.
+4. Run `scripts/verify-release.sh` to check all three.

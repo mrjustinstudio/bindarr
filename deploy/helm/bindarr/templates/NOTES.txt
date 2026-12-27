@@ -1,0 +1,17 @@
+Bindarr {{ .Chart.AppVersion }} installed as {{ include "bindarr.fullname" . }} in namespace {{ .Release.Namespace }}.
+
+{{- if .Values.ingress.enabled }}
+Reach the UI via your ingress host(s):
+{{- range .Values.ingress.hosts }}
+  http://{{ .host }}{{ (index .paths 0).path }}
+{{- end }}
+{{- else if eq .Values.service.type "LoadBalancer" }}
+Wait for an external IP, then:
+  kubectl get svc {{ include "bindarr.fullname" . }} -n {{ .Release.Namespace }}
+{{- else }}
+Port-forward to reach the UI on http://localhost:8000:
+  kubectl port-forward -n {{ .Release.Namespace }} svc/{{ include "bindarr.fullname" . }} 8000:{{ .Values.service.port }}
+{{- end }}
+
+Configure Prowlarr / qBittorrent / metadata API keys in Settings after first launch.
+SQLite + library state lives on the {{ include "bindarr.dataPvcName" . }} PVC.

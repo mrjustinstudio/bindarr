@@ -1,0 +1,73 @@
+name: Bug report
+description: Something in Bindarr doesn't work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting it. Security problems go by email instead (see SECURITY.md).
+        Please leave out addresses, keys, passwords, tracker names and your library's titles.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to show it
+      placeholder: |
+        1. Add an author
+        2. Press Search on a book
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Bindarr version
+      description: "The bottom of the sidebar shows it, or use the image tag you run."
+      placeholder: "0.7.0"
+    validations:
+      required: true
+  - type: input
+    id: client
+    attributes:
+      label: Download client and indexer setup
+      description: Which download client (and its version), and whether you use Prowlarr.
+      placeholder: "qBittorrent 5.2, Prowlarr 2.4"
+    validations:
+      required: true
+  - type: dropdown
+    id: media
+    attributes:
+      label: Which kind of book?
+      multiple: true
+      options:
+        - Ebooks
+        - Audiobooks
+        - Comics
+        - Magazines
+        - Not about one kind
+  - type: dropdown
+    id: install
+    attributes:
+      label: How do you run Bindarr?
+      options:
+        - Docker on Linux
+        - Docker on a NAS (Synology, Unraid, TrueNAS ...)
+        - Docker Desktop (Windows or Mac)
+        - Helm / Kubernetes
+        - Homebrew or Python (pipx)
+        - From source
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log lines
+      description: From Settings → Logs or `docker logs bindarr`, around the time it happened. Keys are blanked out there already.
+      render: text

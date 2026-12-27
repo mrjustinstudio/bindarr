@@ -1,0 +1,59 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "bindarr"
+version = "0.7.0"
+description = "*arr-style manager for books, audiobooks, and comics"
+requires-python = ">=3.11"
+license = { text = "GPL-3.0-or-later" }
+classifiers = [
+    "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
+]
+dependencies = [
+    "fastapi>=0.168",
+    "uvicorn[standard]>=0.56",
+    "sqlalchemy>=2.1",
+    "pydantic>=2.14",
+    "pydantic-settings>=2.16",
+    "httpx>=0.29",
+    # Required by FastAPI's multipart form parser; the DB restore
+    # endpoint accepts file uploads.
+    "python-multipart>=0.0.34",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=9.2",
+    "pytest-asyncio>=1.5",
+    "ruff>=0.17",
+]
+
+[project.scripts]
+bindarr = "bindarr.main:run"
+
+[tool.hatch.build]
+# Static is gitignored (vite output) but must ship inside the wheel —
+# main.py mounts it from site-packages/bindarr/static at runtime.
+artifacts = ["bindarr/static/**"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["bindarr"]
+
+[tool.hatch.build.targets.sdist]
+include = ["bindarr"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+# The rule set this code was written against (ruff's defaults before they
+# grew). Newer ruff releases enable more rules by default, which turned CI
+# red on untouched code; widening the set is its own cleanup.
+select = ["E4", "E7", "E9", "F"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"

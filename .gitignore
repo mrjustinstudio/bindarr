@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Node
+node_modules/
+dist/
+.eslintcache
+
+# Bindarr build output
+backend/bindarr/static/
+
+# Runtime data (sqlite db, downloaded library, configs)
+data/
+
+# Editor & OS
+.DS_Store
+.vscode/
+.idea/
+
+# Local settings for docker compose (see .env.example)
+.env

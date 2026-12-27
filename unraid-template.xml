@@ -1,0 +1,40 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>Bindarr</Name>
+  <Repository>ghcr.io/mrjustinstudio/bindarr:latest</Repository>
+  <Registry>https://ghcr.io/mrjustinstudio/bindarr</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/mrjustinstudio/bindarr/issues</Support>
+  <Project>https://github.com/mrjustinstudio/bindarr</Project>
+  <Overview>*arr-style manager for ebooks, audiobooks, comics, and magazines. A single Book row can want multiple formats simultaneously (e.g., ebook + audiobook of the same title) — auto-grab and import run independently per format and converge.&#xD;
+&#xD;
+Pairs with Prowlarr (indexers) and qBittorrent (download client). Set BINDARR_DATA_DIR to your /data mapping; library files land under that path.</Overview>
+  <Category>MediaApp:Books MediaApp:Other</Category>
+  <WebUI>http://[IP]:[PORT:8000]</WebUI>
+  <TemplateURL/>
+  <Icon>https://raw.githubusercontent.com/mrjustinstudio/bindarr/main/frontend/public/icon.svg</Icon>
+  <ExtraParams/>
+  <PostArgs/>
+  <CPUset/>
+  <DateInstalled/>
+  <DonateText/>
+  <DonateLink/>
+  <Description>Bindarr — *arr-style manager for ebooks, audiobooks, comics, and magazines.&#xD;
+&#xD;
+Marquee feature: a single Book row can want multiple formats simultaneously. Configure Prowlarr and qBittorrent in Settings → Indexers / Download Clients after first launch.</Description>
+  <Config Name="WebUI" Target="8000" Default="8000" Mode="tcp" Description="Bindarr web UI port" Type="Port" Display="always" Required="true" Mask="false">8000</Config>
+  <Config Name="Data" Target="/data" Default="/mnt/user/appdata/bindarr" Mode="rw" Description="Bindarr SQLite + state. Library files live here unless you override BINDARR_LIBRARY_DIR below." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/bindarr</Config>
+  <Config Name="Library" Target="/library" Default="/mnt/user/Media/Books" Mode="rw" Description="Optional: separate library mount. If set, point BINDARR_LIBRARY_DIR at /library." Type="Path" Display="always" Required="false" Mask="false">/mnt/user/Media/Books</Config>
+  <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="User Bindarr runs as (Unraid: 99 = nobody). Use the one your download client runs as, so imports can hardlink." Type="Variable" Display="always" Required="false" Mask="false">99</Config>
+  <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Group Bindarr runs as (Unraid: 100 = users)." Type="Variable" Display="always" Required="false" Mask="false">100</Config>
+  <Config Name="BINDARR_DATA_DIR" Target="BINDARR_DATA_DIR" Default="/data" Mode="" Description="Path inside the container that holds Bindarr's SQLite + state." Type="Variable" Display="advanced" Required="true" Mask="false">/data</Config>
+  <Config Name="BINDARR_LIBRARY_DIR" Target="BINDARR_LIBRARY_DIR" Default="" Mode="" Description="Optional override for the library root. Leave blank to nest the library under /data." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="BINDARR_PROWLARR_URL" Target="BINDARR_PROWLARR_URL" Default="" Mode="" Description="Optional. Prowlarr base URL (e.g. http://192.168.1.10:9696). Easier to set in Settings → Indexers." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="BINDARR_PROWLARR_API_KEY" Target="BINDARR_PROWLARR_API_KEY" Default="" Mode="" Description="Optional. Prowlarr API key. Easier to set in Settings → Indexers." Type="Variable" Display="advanced" Required="false" Mask="true"/>
+  <Config Name="BINDARR_QBITTORRENT_URL" Target="BINDARR_QBITTORRENT_URL" Default="" Mode="" Description="Optional. qBittorrent base URL. Easier to set in Settings → Download Clients." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="BINDARR_GOOGLE_BOOKS_API_KEY" Target="BINDARR_GOOGLE_BOOKS_API_KEY" Default="" Mode="" Description="Optional. Higher rate limits for the Google Books metadata provider." Type="Variable" Display="advanced" Required="false" Mask="true"/>
+  <Config Name="BINDARR_COMICVINE_API_KEY" Target="BINDARR_COMICVINE_API_KEY" Default="" Mode="" Description="Optional. Required for comic series volume_works discovery." Type="Variable" Display="advanced" Required="false" Mask="true"/>
+</Container>

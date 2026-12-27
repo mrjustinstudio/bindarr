@@ -1,0 +1,399 @@
+"""Authentication for the API surface.
+
+Three modes, configured via runtime_config and selected on the
+Settings → Security tab:
+
+- **forms with no account yet** (the default for a new install) — every
+  request except the always-open paths and `/api/auth/setup` is refused
+  until the first visitor creates the admin account on the first-run
+  screen. Installs from before this default existed keep the mode they
+  had (see `apply_auth_default`).
+- **none** — no sign-in, chosen explicitly. The bundled UI is trusted and
+  external clients are gated only by the API key (when one is generated).
+- **api_key only** — `auth_method=none` but with `api_key` set.
+  Browser UI rides via meta-tag injection; external clients send
+  `X-Api-Key` (or `?api_key=`). This is the v0.4.1 starting state.
+- **forms** — single-operator login. Browser session cookie
+  (HMAC-signed, HttpOnly, SameSite=Lax) plus the same `X-Api-Key`
+  fallback for external integrations that can't render an HTML
+  login form.
+
+Always-open paths regardless of mode:
+- `/api/system/status` (Docker / k8s health probes)
+- `/api/auth/login`     (must be reachable to log in)
+- `/api/auth/status`    (UI bootstrap — discovers what mode we're in)
+
+Vite dev origin (`http://localhost:5173`) bypasses auth only when the
+server runs with BINDARR_DEV_MODE=1, so `npm run dev` works. Off by
+default: the Origin header is set by the client, so outside dev mode it
+proves nothing.
+
+Password storage: PBKDF2-SHA256 with a per-operator random 16-byte
+salt and 600,000 iterations (OWASP 2023 baseline). Stored format
+`pbkdf2_sha256$<iterations>$<salt_hex>$<hash_hex>`.
+
+Session token: HMAC-SHA256 over `username:issued:max_age`, base64-
+url-encoded. The HMAC secret lives in `runtime_config.session_secret`
+and is auto-generated on first enable. Rotating it logs everyone out.
+
+Recovery: if the operator forgets the password, run `bindarr
+reset-auth` from the host. Clears the runtime_config keys involved
+(method, username, password_hash, session_secret), which brings back the
+first-run screen to create a new account.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import secrets
+import time
+
+from fastapi import Request
+from fastapi.responses import JSONResponse
+from starlette.middleware.base import BaseHTTPMiddleware
+
+from . import runtime_config
+
+# ---- runtime_config keys ----------------------------------------------
+
+API_KEY_RC_KEY = "api_key"
+AUTH_METHOD_RC_KEY = "auth_method"
+AUTH_USERNAME_RC_KEY = "auth_username"
+AUTH_PASSWORD_HASH_RC_KEY = "auth_password_hash"
+SESSION_SECRET_RC_KEY = "session_secret"
+# Set once at startup; see apply_auth_default.
+AUTH_DEFAULT_RC_KEY = "auth_default_applied"
+
+HEADER_NAME = "X-Api-Key"
+SESSION_COOKIE = "bindarr_session"
+
+# ---- middleware bypasses ----------------------------------------------
+
+_ALWAYS_OPEN_PREFIXES = (
+    "/api/system/status",
+    "/api/auth/login",
+    "/api/auth/status",
+    # Creates the first account; refuses once one exists.
+    "/api/auth/setup",
+)
+_DEV_ORIGINS = (
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+)
+
+# ---- knobs ------------------------------------------------------------
+
+_PBKDF2_ITERATIONS = 600_000
+_SESSION_MAX_AGE = 30 * 86400  # 30 days
+
+
+# ---- API key helpers --------------------------------------------------
+
+
+def get_api_key() -> str:
+    # Defensive: pure-function tests + early-startup paths may hit this
+    # before init_db has created the settings table.
+    try:
+        return runtime_config.get(API_KEY_RC_KEY) or ""
+    except Exception:
+        return ""
+
+
+def generate_api_key() -> str:
+    # 40 hex chars matches Sonarr/Radarr's surface and is comfortable
+    # to copy/paste. token_hex(20) → 20 bytes of entropy.
+    return secrets.token_hex(20)
+
+
+# ---- auth method ------------------------------------------------------
+
+
+# What an unset auth method means: sign-in on. (The test suite sets this to
+# "none" in conftest.py; the first-run tests set it back.)
+DEFAULT_AUTH_METHOD = "forms"
+
+
+def get_auth_method() -> str:
+    """Returns 'none' or 'forms'. Unset means DEFAULT_AUTH_METHOD (sign-in
+    on); a read error means 'forms', so it fails closed."""
+    try:
+        return (runtime_config.get(AUTH_METHOD_RC_KEY) or DEFAULT_AUTH_METHOD).lower()
+    except Exception:
+        return "forms"
+
+
+def credentials_configured() -> bool:
+    try:
+        return bool(
+            runtime_config.get(AUTH_USERNAME_RC_KEY)
+            and runtime_config.get(AUTH_PASSWORD_HASH_RC_KEY)
+        )
+    except Exception:
+        return False
+
+
+def setup_required() -> bool:
+    """Sign-in is on but nobody has created the account yet."""
+    return get_auth_method() == "forms" and not credentials_configured()
+
+
+def apply_auth_default(existing_install: bool) -> None:
+    """Once per database: decide what an unset auth method means.
+
+    A new database keeps it unset, so sign-in is on and the first-run
+    screen asks for an account. A database from before sign-in became the
+    default, with no method saved, was open: it gets "none" written so it
+    keeps working with no change. Runs once (marker key), so a later
+    `bindarr reset-auth` still leads to the first-run screen.
+    """
+    if runtime_config.get(AUTH_DEFAULT_RC_KEY):
+        return
+    if existing_install and not (runtime_config.get(AUTH_METHOD_RC_KEY) or ""):
+        runtime_config.set_(AUTH_METHOD_RC_KEY, "none")
+    runtime_config.set_(AUTH_DEFAULT_RC_KEY, "1")
+
+
+# ---- password hashing -------------------------------------------------
+
+
+def hash_password(password: str) -> str:
+    """Hash a plaintext password using PBKDF2-SHA256 with random salt."""
+    salt = secrets.token_bytes(16)
+    derived = hashlib.pbkdf2_hmac(
+        "sha256", password.encode("utf-8"), salt, _PBKDF2_ITERATIONS
+    )
+    return f"pbkdf2_sha256${_PBKDF2_ITERATIONS}${salt.hex()}${derived.hex()}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    """Constant-time verify against a stored `pbkdf2_sha256$...` hash."""
+    try:
+        scheme, iters_s, salt_hex, hash_hex = stored.split("$")
+        if scheme != "pbkdf2_sha256":
+            return False
+        iterations = int(iters_s)
+        salt = bytes.fromhex(salt_hex)
+        expected = bytes.fromhex(hash_hex)
+    except (ValueError, AttributeError):
+        return False
+    derived = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
+    return hmac.compare_digest(derived, expected)
+
+
+# ---- session tokens ---------------------------------------------------
+
+
+def ensure_session_secret() -> str:
+    """Return the current session secret, generating one if missing."""
+    secret = runtime_config.get(SESSION_SECRET_RC_KEY) or ""
+    if not secret:
+        secret = secrets.token_hex(32)
+        runtime_config.set_(SESSION_SECRET_RC_KEY, secret)
+    return secret
+
+
+def rotate_session_secret() -> str:
+    """Replace the session secret, so every cookie signed with the old one stops working."""
+    secret = secrets.token_hex(32)
+    runtime_config.set_(SESSION_SECRET_RC_KEY, secret)
+    return secret
+
+
+def get_session_secret() -> str:
+    try:
+        return runtime_config.get(SESSION_SECRET_RC_KEY) or ""
+    except Exception:
+        return ""
+
+
+def make_session_token(username: str, secret: str, *, max_age: int = _SESSION_MAX_AGE) -> str:
+    """Returns a base64url-encoded HMAC-signed session token."""
+    issued = int(time.time())
+    payload = f"{username}|{issued}|{max_age}"
+    sig = hmac.new(secret.encode(), payload.encode(), hashlib.sha256).hexdigest()
+    return base64.urlsafe_b64encode(f"{payload}|{sig}".encode()).decode().rstrip("=")
+
+
+def verify_session_token(token: str, secret: str) -> str | None:
+    """Verify a token and return the username if valid + not expired."""
+    if not token or not secret:
+        return None
+    try:
+        # Restore base64 padding the encoder stripped.
+        padded = token + "=" * (-len(token) % 4)
+        decoded = base64.urlsafe_b64decode(padded.encode()).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        return None
+    try:
+        username, issued_s, max_age_s, sig = decoded.rsplit("|", 3)
+        issued = int(issued_s)
+        max_age = int(max_age_s)
+    except ValueError:
+        return None
+    if time.time() > issued + max_age:
+        return None
+    payload = f"{username}|{issued_s}|{max_age_s}"
+    expected = hmac.new(secret.encode(), payload.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected):
+        return None
+    return username
+
+
+# ---- middleware -------------------------------------------------------
+
+
+def dev_mode() -> bool:
+    """BINDARR_DEV_MODE: read per request so tests can flip it."""
+    from . import config
+
+    return bool(getattr(config.settings, "dev_mode", False))
+
+
+def _is_dev_origin(request: Request) -> bool:
+    if not dev_mode():
+        return False
+    origin = request.headers.get("origin", "")
+    return any(origin == o for o in _DEV_ORIGINS)
+
+
+def _present_api_key(request: Request) -> str:
+    return request.headers.get(HEADER_NAME) or request.query_params.get("api_key") or ""
+
+
+def websocket_auth_ok(websocket) -> bool:
+    """Pre-accept auth for /ws/events.
+
+    Mirrors `ApiKeyMiddleware.dispatch` for HTTP — cookie OR API key
+    OR open mode, with the same dev-origin and OPTIONS bypass posture.
+    Called BEFORE accept() so unauthorized clients get a clean
+    handshake-time close, not an accepted-then-dropped flicker.
+
+    Starlette's `WebSocket` exposes `cookies`, `headers`, and
+    `query_params` on the upgrade request — same shape as Request.
+    """
+    # Dev origin: same logic as HTTP middleware (dev mode only).
+    origin = websocket.headers.get("origin", "")
+    if dev_mode() and any(origin == o for o in _DEV_ORIGINS):
+        return True
+
+    method = get_auth_method()
+    api_key = get_api_key()
+
+    # API key always wins when present + matches.
+    if api_key:
+        presented = (
+            websocket.headers.get(HEADER_NAME)
+            or websocket.query_params.get("api_key")
+            or ""
+        )
+        if presented and secrets.compare_digest(presented, api_key):
+            return True
+
+    if method == "none":
+        # No api_key configured → open. Configured but missing on the
+        # request → reject (same as HTTP path).
+        return not api_key
+
+    if method == "forms":
+        cookie = websocket.cookies.get(SESSION_COOKIE) or ""
+        secret = get_session_secret()
+        return bool(cookie and secret and verify_session_token(cookie, secret))
+
+    # Unknown method — fail closed.
+    return False
+
+
+# FastAPI's generated API docs. They hold no secrets, but they map the
+# whole API, so with sign-in on they need it too.
+_DOCS_PATHS = ("/docs", "/redoc", "/openapi.json")
+
+
+def _is_docs_path(path: str) -> bool:
+    return any(path == p or path.startswith(p + "/") for p in _DOCS_PATHS)
+
+
+class ApiKeyMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: Request, call_next):
+        path = request.url.path
+        if _is_docs_path(path):
+            if get_auth_method() != "forms":
+                return await call_next(request)
+        elif not path.startswith("/api/"):
+            return await call_next(request)
+        if request.method == "OPTIONS":
+            return await call_next(request)
+        if any(path.startswith(p) for p in _ALWAYS_OPEN_PREFIXES):
+            return await call_next(request)
+        if _is_dev_origin(request):
+            return await call_next(request)
+
+        method = get_auth_method()
+
+        # API key always wins when present + matches. External clients
+        # use it regardless of the operator's UI auth method.
+        api_key = get_api_key()
+        if api_key:
+            presented = _present_api_key(request)
+            if presented and secrets.compare_digest(presented, api_key):
+                return await call_next(request)
+
+        if method == "none":
+            # When auth_method=none and no API key is configured at all,
+            # the request goes through (open mode). When a key IS
+            # configured but the request didn't carry it, reject.
+            if not api_key:
+                return await call_next(request)
+            return JSONResponse(
+                {"detail": "Invalid or missing API key"},
+                status_code=401,
+            )
+
+        if method == "forms":
+            if not credentials_configured():
+                return JSONResponse(
+                    {
+                        "detail": "Create the admin account first",
+                        "auth_method": "forms",
+                        "setup_required": True,
+                    },
+                    status_code=401,
+                )
+            cookie = request.cookies.get(SESSION_COOKIE) or ""
+            secret = get_session_secret()
+            if cookie and secret and verify_session_token(cookie, secret):
+                return await call_next(request)
+            return JSONResponse(
+                {"detail": "Authentication required", "auth_method": "forms"},
+                status_code=401,
+            )
+
+        # Unknown method — fail closed.
+        return JSONResponse(
+            {"detail": f"Unknown auth method: {method}"},
+            status_code=500,
+        )
+
+
+# ---- security headers ---------------------------------------------------
+
+
+class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+    """Headers every response gets: no MIME sniffing, no referrer sent to
+    other sites, and no framing by other sites. BINDARR_FRAME_ANCESTORS
+    widens the last one for dashboards that embed Bindarr (Organizr,
+    Homarr): a CSP frame-ancestors value such as "'self' https://home.example"."""
+
+    async def dispatch(self, request: Request, call_next):
+        response = await call_next(request)
+        from . import config
+
+        ancestors = (getattr(config.settings, "frame_ancestors", "") or "'self'").strip()
+        h = response.headers
+        h.setdefault("X-Content-Type-Options", "nosniff")
+        h.setdefault("Referrer-Policy", "same-origin")
+        h.setdefault("Content-Security-Policy", f"frame-ancestors {ancestors}")
+        if ancestors == "'self'":
+            h.setdefault("X-Frame-Options", "SAMEORIGIN")
+        return response

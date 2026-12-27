@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>Bindarr</title>
+    <!--
+      The backend rewrites `content` to the configured API key when
+      serving production index.html. In dev (Vite serves this file
+      directly) the value stays empty and api.js skips the header —
+      the server trusts the dev origin only with BINDARR_DEV_MODE=1.
+    -->
+    <meta name="bindarr-api-key" content="" />
+    <script>
+      // Apply theme before paint so we don't flash the wrong mode.
+      (function () {
+        try {
+          const stored = localStorage.getItem('bindarr.theme');
+          const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+          const theme = stored ?? (prefersDark ? 'dark' : 'light');
+          if (theme === 'dark') document.documentElement.classList.add('dark');
+        } catch {}
+      })();
+    </script>
+  </head>
+  <body class="antialiased bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

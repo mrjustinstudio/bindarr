@@ -1,0 +1,559 @@
+# Release pipeline.
+#
+# Triggered by pushing a v*.*.* tag. One pipeline drives every install
+# path: GHCR image, Helm chart (also published to a gh-pages chart
+# repo), Python sdist, Homebrew Formula bump (auto-pushed to the tap
+# repo when the token secret is set), Unraid template, Umbrel
+# manifest with the image digest pinned.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to build (e.g. v0.4.0)'
+        required: true
+
+# One release at a time per tag; a half-published release is not cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  packages: write
+
+env:
+  IMAGE_REPO: ghcr.io/${{ github.repository_owner }}/bindarr
+
+jobs:
+  # Nothing is built until the tag matches the app's version and the
+  # tests pass on the tagged commit.
+  check:
+    name: Check version and run tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Tag must match the app version
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          APP=$(sed -n -E 's/^version = "([^"]+)"/\1/p' backend/pyproject.toml | head -1)
+          UI=$(sed -n -E 's/^  "version": "([^"]+)",/\1/p' frontend/package.json | head -1)
+          echo "tag=$TAG backend=$APP frontend=$UI"
+          if [ "$TAG" != "v$APP" ]; then
+            echo "::error::Tag $TAG doesn't match backend/pyproject.toml version $APP. Bump the version or fix the tag."
+            exit 1
+          fi
+          if [ "$UI" != "$APP" ]; then
+            echo "::error::frontend/package.json version $UI doesn't match backend version $APP."
+            exit 1
+          fi
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.15'
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+
+      - name: Backend tests
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e '.[dev]'
+          ruff check bindarr tests
+          pytest -q
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Frontend tests
+        working-directory: frontend
+        run: |
+          npm install
+          npm run lint
+          npm test -- --run
+
+  # Per-arch builds run in parallel. Each pushes by digest only (no
+  # tag yet) and records its digest as a workflow artifact. The
+  # manifest job fans in to combine them under the version + latest
+  # tags. The frontend stage also builds under QEMU on arm64 (the
+  # Dockerfile has no --platform=$BUILDPLATFORM, so Synology's classic
+  # builder can build it too); slower, same output.
+  docker_build:
+    name: Build (${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+          - arch: arm64
+            platform: linux/arm64
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Resolve version
+        id: version
+        run: |
+          REF="${{ inputs.tag || github.ref_name }}"
+          VERSION="${REF#v}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$REF" >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU
+        if: matrix.arch != 'amd64'
+        uses: docker/setup-qemu-action@v4
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build by digest
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: ${{ matrix.platform }}
+          # Push by digest only — the manifest job will combine the
+          # two digests under the actual tags.
+          outputs: type=image,name=${{ env.IMAGE_REPO }},push-by-digest=true,name-canonical=true,push=true
+          # Per-arch GHA cache so re-runs of the same arch are fast,
+          # without arches stomping each other's cache.
+          cache-from: type=gha,scope=${{ matrix.arch }}
+          cache-to: type=gha,scope=${{ matrix.arch }},mode=max
+          labels: |
+            org.opencontainers.image.title=Bindarr
+            org.opencontainers.image.description=*arr-style manager for ebooks/audiobooks/comics/magazines
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+            org.opencontainers.image.licenses=GPL-3.0-or-later
+
+      - name: Save digest
+        run: |
+          mkdir -p /tmp/digests
+          DIGEST="${{ steps.build.outputs.digest }}"
+          touch "/tmp/digests/${DIGEST#sha256:}"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@v7
+        with:
+          name: digest-${{ matrix.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  docker:
+    name: Combine multi-arch manifest
+    runs-on: ubuntu-latest
+    needs: docker_build
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      digest: ${{ steps.inspect.outputs.digest }}
+    steps:
+      - name: Resolve version
+        id: version
+        run: |
+          REF="${{ inputs.tag || github.ref_name }}"
+          VERSION="${REF#v}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$REF" >> "$GITHUB_OUTPUT"
+
+      - name: Download digests
+        uses: actions/download-artifact@v8
+        with:
+          path: /tmp/digests
+          pattern: digest-*
+          merge-multiple: true
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create manifest list
+        working-directory: /tmp/digests
+        run: |
+          # Each artifact is an empty file named after the digest hex.
+          docker buildx imagetools create \
+            -t "${{ env.IMAGE_REPO }}:${{ steps.version.outputs.version }}" \
+            -t "${{ env.IMAGE_REPO }}:latest" \
+            $(printf '${{ env.IMAGE_REPO }}@sha256:%s ' *)
+
+      - name: Inspect — capture combined manifest digest
+        id: inspect
+        run: |
+          DIGEST=$(docker buildx imagetools inspect "${{ env.IMAGE_REPO }}:${{ steps.version.outputs.version }}" \
+            --format '{{json .Manifest.Digest}}' | tr -d '"')
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+
+  python_sdist:
+    name: Build Python sdist (with prebuilt UI)
+    runs-on: ubuntu-latest
+    needs: docker
+    outputs:
+      sha256: ${{ steps.hash.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          # Use `npm install` to match the Dockerfile and tolerate
+          # the npm 10 vs npm 11 lock-file strictness difference
+          # (npm 10 in Node 20 errors on transitive optional-dep
+          # version disagreements that npm 11 resolves cleanly).
+          npm install
+          npm run build
+          test -f ../backend/bindarr/static/index.html
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.15'
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+
+      - name: Pin pyproject version to tag
+        working-directory: backend
+        run: |
+          # Tag is the single source of truth for the release version.
+          # Mirror the Helm chart's pattern (same job in this workflow).
+          VERSION="${{ needs.docker.outputs.version }}"
+          sed -i -E "s/^version = .*/version = \"${VERSION}\"/" pyproject.toml
+          grep '^version' pyproject.toml
+
+      - name: Build sdist
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade build
+          python -m build --sdist
+          ls -la dist/
+
+      - name: Compute sha256
+        id: hash
+        working-directory: backend/dist
+        run: |
+          SDIST=$(ls *.tar.gz)
+          SHA=$(sha256sum "$SDIST" | awk '{print $1}')
+          echo "sha256=$SHA" >> "$GITHUB_OUTPUT"
+          echo "sdist=$SDIST" >> "$GITHUB_OUTPUT"
+
+      - name: Upload sdist artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: sdist
+          path: backend/dist/*.tar.gz
+          retention-days: 3
+
+  helm:
+    name: Package Helm chart
+    runs-on: ubuntu-latest
+    needs: docker
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v5
+        with:
+          version: latest
+
+      - name: Pin chart versions to release
+        run: |
+          VERSION="${{ needs.docker.outputs.version }}"
+          sed -i "s/^version:.*/version: ${VERSION}/" deploy/helm/bindarr/Chart.yaml
+          sed -i "s/^appVersion:.*/appVersion: \"${VERSION}\"/" deploy/helm/bindarr/Chart.yaml
+
+      - name: Lint chart
+        run: helm lint deploy/helm/bindarr
+
+      - name: Package chart
+        run: |
+          mkdir -p chart-out
+          helm package deploy/helm/bindarr --destination chart-out
+
+      - name: Upload chart artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: helm-chart
+          path: chart-out/*.tgz
+          retention-days: 3
+
+  homebrew:
+    name: Stamp Homebrew Formula
+    runs-on: ubuntu-latest
+    needs: [docker, python_sdist]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Rewrite URL + SHA in Formula
+        run: |
+          VERSION="${{ needs.docker.outputs.version }}"
+          TAG="${{ needs.docker.outputs.tag }}"
+          SHA="${{ needs.python_sdist.outputs.sha256 }}"
+          URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/bindarr-${VERSION}.tar.gz"
+
+          sed -i -E "s|^(  url ).*|\1\"${URL}\"|" packaging/homebrew/bindarr.rb
+          sed -i -E "s|^(  sha256 )\".*\"|\1\"${SHA}\"|" packaging/homebrew/bindarr.rb
+
+          cat packaging/homebrew/bindarr.rb
+
+      - name: Upload Formula artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: homebrew-formula
+          path: packaging/homebrew/bindarr.rb
+          retention-days: 3
+
+  release:
+    name: Attach assets to GitHub Release
+    runs-on: ubuntu-latest
+    needs: [docker, python_sdist, helm, homebrew]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      # Only the three artifacts we actually publish. Without a
+      # filter, download-artifact@v4 pulls every workflow artifact —
+      # including the *.dockerbuild attestation files that
+      # docker/build-push-action auto-uploads, which are large and
+      # have flaky download retries on this runner pool.
+      - name: Download sdist
+        uses: actions/download-artifact@v8
+        with:
+          name: sdist
+          path: artifacts/sdist
+      - name: Download Helm chart
+        uses: actions/download-artifact@v8
+        with:
+          name: helm-chart
+          path: artifacts/helm-chart
+      - name: Download Homebrew Formula
+        uses: actions/download-artifact@v8
+        with:
+          name: homebrew-formula
+          path: artifacts/homebrew-formula
+
+      - name: Stage release artifacts
+        run: |
+          DIGEST="${{ needs.docker.outputs.digest }}"
+          mkdir -p release-out
+
+          cp docker-compose.yml release-out/
+          cp unraid-template.xml release-out/bindarr.unraid.xml
+          cp packaging/casaos/bindarr.yaml release-out/bindarr.casaos.yaml
+          cp packaging/umbrel/umbrel-app.yml release-out/umbrel-app.yml
+
+          # Pin the Umbrel compose to the freshly built image digest so
+          # the submission is reproducible.
+          sed -E "s|(bindarr:)[^@]+@sha256:REPLACE_ON_RELEASE|\1${{ needs.docker.outputs.version }}@${DIGEST}|" \
+              packaging/umbrel/docker-compose.yml \
+              > release-out/umbrel-docker-compose.yml
+
+          cp CHANGELOG.md release-out/
+          cp LICENSE release-out/
+          cp artifacts/sdist/*.tar.gz release-out/
+          cp artifacts/helm-chart/*.tgz release-out/
+          cp artifacts/homebrew-formula/bindarr.rb release-out/
+          ls -la release-out/
+
+      - name: Attach to release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.docker.outputs.tag }}
+          files: release-out/*
+          append_body: true
+          body: |
+
+            ## Install
+
+            ### Docker (Mac Intel/Apple Silicon, Linux, Windows + WSL2)
+
+            ```sh
+            docker run -d \
+              --name bindarr \
+              -p 8000:8000 \
+              -v /path/to/data:/data \
+              ${{ env.IMAGE_REPO }}:${{ needs.docker.outputs.version }}
+            ```
+
+            Or use the bundled `docker-compose.yml` (attached).
+
+            ### Homebrew (macOS / Linuxbrew)
+
+            ```sh
+            brew tap ${{ github.repository_owner }}/tap
+            brew install bindarr
+            brew services start bindarr
+            ```
+
+            ### Helm (k3s, k8s, TrueNAS SCALE)
+
+            ```sh
+            helm repo add bindarr https://${{ github.repository_owner }}.github.io/bindarr
+            helm repo update
+            helm install bindarr bindarr/bindarr \
+              --namespace bindarr --create-namespace
+            ```
+
+            Or install the attached `.tgz` directly without adding the repo.
+
+            ### Synology
+
+            Container Manager → Registry → search
+            `${{ env.IMAGE_REPO }}`. Map port 8000 + `/data`.
+
+            ### Unraid
+
+            Community Applications → search **Bindarr**, or import the
+            attached `bindarr.unraid.xml`.
+
+            ### Umbrel / CasaOS
+
+            Drop the attached `umbrel-app.yml` + `umbrel-docker-compose.yml`
+            into an Umbrel community app submission, or `bindarr.casaos.yaml`
+            into CasaOS Custom Install.
+
+            ### Bare-metal Python
+
+            ```sh
+            pipx install ./bindarr-${{ needs.docker.outputs.version }}.tar.gz
+            BINDARR_DATA_DIR=/var/lib/bindarr bindarr
+            ```
+
+  helm_pages:
+    name: Publish chart to gh-pages
+    runs-on: ubuntu-latest
+    needs: [helm, release]
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v5
+
+      - name: Download chart artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: helm-chart
+          path: charts
+
+      - name: Fetch existing gh-pages content (if any)
+        id: existing
+        continue-on-error: true
+        uses: actions/checkout@v7
+        with:
+          ref: gh-pages
+          path: existing-pages
+
+      - name: Build chart-repo dir
+        run: |
+          mkdir -p pages
+          # Carry forward prior chart releases so old versions stay
+          # installable via `helm install --version X.Y.Z`.
+          if [ -d existing-pages ]; then
+            cp existing-pages/*.tgz pages/ 2>/dev/null || true
+          fi
+          cp charts/*.tgz pages/
+          cd pages
+          helm repo index . --url "https://${{ github.repository_owner }}.github.io/bindarr"
+          ls -la
+
+      - name: Publish to gh-pages
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_branch: gh-pages
+          publish_dir: pages
+          keep_files: true
+          commit_message: "chart: ${{ needs.docker.outputs.version }}"
+
+  tap_sync:
+    name: Sync Formula to homebrew-tap
+    runs-on: ubuntu-latest
+    needs: [homebrew, release]
+    env:
+      DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+    steps:
+      - name: Skip if no deploy key
+        if: env.DEPLOY_KEY == ''
+        run: |
+          echo "::notice::HOMEBREW_TAP_DEPLOY_KEY not set; skipping tap sync. The Formula is still attached to the release."
+
+      - name: Download Formula artifact
+        if: env.DEPLOY_KEY != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: homebrew-formula
+          path: incoming
+
+      - name: Set up SSH agent
+        if: env.DEPLOY_KEY != ''
+        uses: webfactory/ssh-agent@v0.10.0
+        with:
+          ssh-private-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+
+      - name: Push Formula to tap repo
+        if: env.DEPLOY_KEY != ''
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.docker.outputs.version }}"
+          git config --global user.name "bindarr-release-bot"
+          git config --global user.email "bindarr-release-bot@users.noreply.github.com"
+          git clone "git@github.com:${{ github.repository_owner }}/homebrew-tap.git" tap
+          mkdir -p tap/Formula
+          cp incoming/bindarr.rb tap/Formula/bindarr.rb
+          cd tap
+          if git diff --quiet; then
+            echo "::notice::Formula unchanged; nothing to push."
+            exit 0
+          fi
+          git add Formula/bindarr.rb
+          git commit -m "bindarr ${VERSION}"
+          git push

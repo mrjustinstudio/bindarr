@@ -1,0 +1,35 @@
+# Umbrel community app manifest. Submit by opening a PR to
+# https://github.com/getumbrel/umbrel-apps with this file plus the
+# adjacent docker-compose.yml under the bindarr/ directory.
+manifestVersion: 1
+id: bindarr
+name: Bindarr
+tagline: "*arr-style manager for ebooks, audiobooks, comics, and magazines"
+icon: https://raw.githubusercontent.com/mrjustinstudio/bindarr/main/frontend/public/icon.svg
+category: media
+version: "0.7.0"
+port: 8000
+description: >-
+  Bindarr is an *arr-style media manager whose marquee feature is
+  simultaneous acquisition of the ebook AND audiobook of the same title —
+  modeled as paired editions of one logical work.
+
+  All four media types (ebooks, audiobooks, comics, magazines) are live
+  end-to-end: search → add → monitor → discover → auto-grab → import →
+  notify.
+
+  Pair Bindarr with Prowlarr (indexers) and qBittorrent (download
+  client). Configure both in Settings after first launch.
+developer: The Bindarr maintainers
+website: https://github.com/mrjustinstudio/bindarr
+dependencies: []
+repo: https://github.com/mrjustinstudio/bindarr
+support: https://github.com/mrjustinstudio/bindarr/issues
+# gallery: populated before Umbrel store submission once the
+# docs/screenshots/{dashboard,library,settings}.png assets land in the
+# repo. Umbrel rejects manifests with 404'ing image URLs.
+releaseNotes: >-
+  See https://github.com/mrjustinstudio/bindarr/blob/main/CHANGELOG.md
+  for the full per-version changelog.
+submitter: mrjustinstudio
+submission: https://github.com/mrjustinstudio/bindarr

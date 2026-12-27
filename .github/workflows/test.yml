@@ -1,0 +1,118 @@
+# Pre-merge tests. Pairs with release.yml — release.yml runs only on
+# tag push and handles the publish path; this one runs on every PR
+# and push to main and validates that the codebase is shippable.
+#
+# Two jobs in parallel:
+#   - backend: ruff lint + pytest + pip-audit
+#   - frontend: ESLint + npm audit + vitest + production build (catches Vite config errors
+#               that wouldn't show up under `npm test`)
+#
+# Concurrency cancels in-progress runs of the same ref so successive
+# pushes don't queue up — operators get fast feedback on the latest
+# commit, not on a stale predecessor.
+
+name: Test
+
+# Runs on pull requests, on push to main, and by hand. Text-only changes
+# (Markdown, docs/, LICENSE, images) don't start it, except
+# docs/openapi.json, which tests/test_openapi.py reads. Later patterns win.
+on:
+  pull_request:
+    paths:
+      - '**'
+      - '!**.md'
+      - '!docs/**'
+      - 'docs/openapi.json'
+      - '!LICENSE'
+      - '!**.png'
+      - '!**.jpg'
+      - '!**.svg'
+      - '!**.gif'
+      - '!**.webp'
+  push:
+    branches: [main]
+    paths:
+      - '**'
+      - '!**.md'
+      - '!docs/**'
+      - 'docs/openapi.json'
+      - '!LICENSE'
+      - '!**.png'
+      - '!**.jpg'
+      - '!**.svg'
+      - '!**.gif'
+      - '!**.webp'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (ruff + pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.15'
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+
+      - name: Install (editable + dev extras)
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e '.[dev]'
+
+      - name: Ruff
+        working-directory: backend
+        run: ruff check bindarr tests
+
+      - name: Pytest
+        working-directory: backend
+        run: pytest -q
+
+      - name: Known security holes in Python packages (pip-audit)
+        working-directory: backend
+        run: |
+          pip install pip-audit
+          pip-audit --skip-editable
+
+  frontend:
+    name: Frontend (vitest + build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # Mirrors release.yml's choice — npm 10 (shipped with Node 20)
+      # errors on transitive optional-dep version disagreements that
+      # `npm install` resolves cleanly.
+      - name: Install
+        working-directory: frontend
+        run: npm install
+
+      - name: Lint (ESLint)
+        working-directory: frontend
+        run: npm run lint
+      - name: Known security holes in the packages the app ships (npm audit)
+        working-directory: frontend
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Vitest
+        working-directory: frontend
+        run: npm test -- --run
+
+      - name: Production build (also confirms Vite config + JSX parses)
+        working-directory: frontend
+        run: npm run build

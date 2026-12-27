@@ -1,0 +1,30 @@
+services:
+  bindarr:
+    # The published image; set BINDARR_IMAGE in .env (see .env.example) to use another.
+    image: ${BINDARR_IMAGE:-ghcr.io/mrjustinstudio/bindarr:latest}
+    # Uncomment to build from source instead of pulling the published image:
+    # build: .
+    container_name: bindarr
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/data
+      # Optional: mount the library on a separate volume.
+      # - /path/to/library:/library
+    environment:
+      BINDARR_DATA_DIR: /data
+      # Bindarr runs as this user and group, not root. Use the ones your
+      # download client runs as (and that own the library), so imports can
+      # hardlink. 0 keeps running as root.
+      PUID: "1000"
+      PGID: "1000"
+      # UMASK: "022"
+      # BINDARR_LIBRARY_DIR: /library
+      # Optional integrations — leave unset to disable. Most operators
+      # configure these in Settings after first launch instead.
+      # BINDARR_GOOGLE_BOOKS_API_KEY:
+      # BINDARR_COMICVINE_API_KEY:
+      # BINDARR_PROWLARR_URL: http://prowlarr:9696
+      # BINDARR_PROWLARR_API_KEY:
+      # BINDARR_QBITTORRENT_URL: http://qbittorrent:8080
+    restart: unless-stopped

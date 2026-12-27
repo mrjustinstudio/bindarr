@@ -1,0 +1,111 @@
+# Default values for the Bindarr Helm chart.
+#
+# Bindarr stores everything (DB + library) under /data by default, on a
+# single PVC. Single-replica only — SQLite plus a RWO PVC means we
+# can't run two pods. The Deployment uses Recreate strategy so a
+# rolling update doesn't wedge on PVC contention.
+
+image:
+  repository: ghcr.io/mrjustinstudio/bindarr
+  pullPolicy: IfNotPresent
+  # Defaults to .Chart.appVersion when empty.
+  tag: ""
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+# Bindarr is single-instance by design (SQLite). Don't change this
+# without first migrating off SQLite.
+replicaCount: 1
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext:
+  fsGroup: 1000
+
+securityContext:
+  runAsUser: 1000
+  runAsGroup: 1000
+  runAsNonRoot: true
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: [ALL]
+
+service:
+  type: ClusterIP
+  port: 8000
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: bindarr.local
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+# Persistent storage for /data — SQLite, library files, runtime state.
+# Resize by editing the existing PVC; Helm won't shrink/expand for you.
+persistence:
+  enabled: true
+  storageClassName: ""
+  accessModes:
+    - ReadWriteOnce
+  size: 50Gi
+  # Use an existing claim instead of letting the chart create one.
+  existingClaim: ""
+
+# Optional separate library mount. Some operators front a NAS share
+# here while keeping DB on fast local storage. Leave disabled to nest
+# the library under /data.
+libraryVolume:
+  enabled: false
+  mountPath: /library
+  storageClassName: ""
+  size: 1Ti
+  existingClaim: ""
+
+# Probes hit the unauthenticated status endpoint.
+probes:
+  liveness:
+    enabled: true
+    path: /api/system/status
+    initialDelaySeconds: 30
+    periodSeconds: 30
+    failureThreshold: 5
+  readiness:
+    enabled: true
+    path: /api/system/status
+    initialDelaySeconds: 5
+    periodSeconds: 10
+
+resources: {}
+  # Defaults are unset so the chart fits both home labs and tighter
+  # quotas. Suggested starting point:
+  # limits:
+  #   cpu: 1
+  #   memory: 1Gi
+  # requests:
+  #   cpu: 100m
+  #   memory: 256Mi
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+# Plain env vars. Use envFrom (below) for secrets — API keys and
+# Prowlarr/qBittorrent credentials should not live in values.yaml.
+env:
+  BINDARR_DATA_DIR: /data
+  # BINDARR_LIBRARY_DIR: /library
+
+# Reference existing Secrets / ConfigMaps for sensitive values.
+envFrom: []
+  # - secretRef:
+  #     name: bindarr-secrets
+  # - configMapRef:
+  #     name: bindarr-config

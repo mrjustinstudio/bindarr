@@ -98,25 +98,51 @@ async def _probe_download_client() -> dict:
     return {"configured": True, "error": None, **result, **meta}
 
 
-def _probe_db_write() -> dict:
-    """Round-trip a setting through runtime_config.
+_PROBE_KEY = "_health_probe"
 
-    Catches conditions where the SQLite file is read-only / out of
-    space / locked by an external process. Cheap — a single
-    write+read+delete cycle. Failures here are infrastructure-level
-    and worth surfacing distinctly from the upstream-integration
-    failures Prowlarr/qBittorrent probes report."""
-    import secrets
-    key = f"_health_probe_{secrets.token_hex(4)}"
+
+def _probe_db_write() -> dict:
+    """Write a row, read it back and delete it in one transaction, then
+    commit: a real write to the file that leaves nothing behind (0.7.1 and
+    older kept a row per call). Catches a read-only, full or locked file."""
+    from .. import db as _dbm
+    from ..models import Setting
+
     try:
-        runtime_config.set_(key, "ok")
-        echo = runtime_config.get(key)
-        if echo != "ok":
-            return {"ok": False, "error": "round-trip mismatch"}
-        runtime_config.set_(key, "")
+        with _dbm.SessionLocal() as session:
+            row = session.merge(Setting(key=_PROBE_KEY, value="ok"))
+            session.flush()
+            if session.get(Setting, _PROBE_KEY).value != "ok":
+                return {"ok": False, "error": "round-trip mismatch"}
+            session.delete(row)
+            session.commit()
         return {"ok": True}
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "error": str(e)}
+
+
+def remove_probe_rows() -> int:
+    """Rows older builds' health check left in settings (_health_probe_<hex>).
+    Run once at startup; a second run finds none."""
+    from sqlalchemy import or_
+
+    from .. import db as _dbm
+    from ..models import Setting
+
+    try:
+        with _dbm.SessionLocal() as session:
+            n = (
+                session.query(Setting)
+                .filter(or_(Setting.key == _PROBE_KEY, Setting.key.like("\\_health\\_probe\\_%", escape="\\")))
+                .delete(synchronize_session=False)
+            )
+            session.commit()
+        if n:
+            logging.getLogger(__name__).info("startup: removed %d leftover health-check rows", n)
+        return n
+    except Exception:  # noqa: BLE001
+        logging.getLogger(__name__).warning("startup: couldn't remove leftover health-check rows", exc_info=True)
+        return 0
 
 
 def _probe_disk_space() -> dict:

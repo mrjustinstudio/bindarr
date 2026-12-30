@@ -6,6 +6,36 @@ What changes in each version of Bindarr. The format follows
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-30
+
+A security fix. What to do:
+
+1. Update. Nothing to change after: on its first start 0.7.2 tidies what 0.7.1 left behind
+   (below), and does nothing more on later starts.
+2. If you use a private tracker and Bindarr sends alerts (Discord or any other channel), look
+   back through the "grab failed" alerts for a download address with your passkey in it. If
+   you find one, and anyone else can read that channel, reset your passkey on the tracker's
+   site. Bindarr can't take back an alert already sent.
+
+### Security
+- Fixed: when the download client refused a release, its error was stored in History and the
+  blocklist, and sent in the "grab failed" alert, as it was. That error can hold the tracker's
+  download address with your passkey. Who is affected: anyone whose client refused a release
+  from a tracker that puts the passkey in the address; the passkey could be read in History and the
+  blocklist by anyone who could open Bindarr (anyone on the network, with sign-in off), and by
+  anyone who could read the alert's channel. Keys and passkeys are now
+  blanked first, and on its first start 0.7.2 blanks them in errors already stored.
+- Fixed: each health check (System, and the dashboard on every visit) left a row in Bindarr's
+  settings. Who is affected: with sign-in on, only people signed in could call it, one row per
+  visit. With sign-in off (an install kept open since 0.7.0, or one set to no sign-in), anyone
+  who could reach Bindarr's address could add rows as fast as they liked and grow the database.
+  The check now leaves nothing behind, and 0.7.2 removes the old rows when it starts.
+- Fixed: a request body holding NaN, Infinity, a number like 1e999 or thousands of nested
+  brackets made Bindarr answer with a server error instead of saying the input was wrong, on
+  every route that takes a body, sign-in included, so anyone who could reach the address could
+  cause them. It now answers 400 or 422. The 422 no longer repeats what was sent, so a mistyped
+  form's password isn't sent back to the browser (or kept by a proxy that logs answers).
+
 ## [0.7.1] - 2026-12-30
 
 A security fix. What to do:

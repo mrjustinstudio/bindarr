@@ -32,6 +32,7 @@ from ..models import Book, BookStatus, Edition, Grab, GrabStatus, MediaFormat
 from . import book_status, intervals, loop_status, notifications
 from . import blocklist, search_backoff, seeding
 from .import_pipeline import extract_info_hash, opf_for_edition
+from .logbuffer import redact
 from .matching import release_matches
 from .quality import QualityProfile, get_profile, get_profile_for
 
@@ -517,8 +518,13 @@ async def _grab_one(
             resolved_hash = await client.add(url, category="bindarr")
         except Exception as e:
             log.warning("grab sweep: %s add failed for %s [%s]: %s", client.name, query, format_kind, e)
+            # Stored in History and the blocklist, and sent in the alert: the
+            # client's error can hold the tracker's download address with its
+            # passkey, so keys are blanked. The limit check reads the raw text.
+            raw = str(e)
+            safe = redact(raw)
             # A daily grab limit is not the release's fault.
-            limit_hit = blocklist.is_limit_error(str(e))
+            limit_hit = blocklist.is_limit_error(raw)
             notifications.emit(
                 "grab_failed",
                 book_title=book.title,
@@ -526,13 +532,13 @@ async def _grab_one(
                 cover_url=book.cover_url,
                 format=format_kind,
                 release_title=release.title,
-                reason=f"{client.label} rejected the release: {e}",
+                reason=f"{client.label} rejected the release: {safe}",
             )
             # --- Remember the
             # failure (shown in History). The release goes on the
             # blocklist so later sweeps skip it, except after a daily grab limit,
             # which only sets it aside for blocklist.LIMIT_HOURS.
-            error = str(e)[:1990]
+            error = safe[:1990]
             session.add(
                 Grab(
                     book_id=book.id,

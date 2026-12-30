@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "bindarr"
-version = "0.7.1"
+version = "0.7.2"
 description = "*arr-style manager for books, audiobooks, and comics"
 requires-python = ">=3.11"
 license = { text = "GPL-3.0-or-later" }

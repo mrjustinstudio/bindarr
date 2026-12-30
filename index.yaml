@@ -5,8 +5,39 @@ entries:
       artifacthub.io/license: GPL-3.0-or-later
       category: Media
     apiVersion: v2
+    appVersion: 0.8.0-beta.1
+    created: "2026-12-30T22:53:26.799929239Z"
+    description: '*arr-style manager for ebooks, audiobooks, comics, and magazines.
+      A single Book row can want multiple formats simultaneously (e.g. ebook + audiobook).
+      Pairs with Prowlarr + qBittorrent. '
+    digest: d0c6b2fd091c8cb08dc1100ae295cb6961af497355aed0182bef9cfa768188c2
+    home: https://github.com/mrjustinstudio/bindarr
+    icon: https://raw.githubusercontent.com/mrjustinstudio/bindarr/main/frontend/public/icon.svg
+    keywords:
+    - books
+    - ebooks
+    - audiobooks
+    - comics
+    - magazines
+    - arr
+    - media
+    - self-hosted
+    maintainers:
+    - name: The Bindarr maintainers
+      url: https://github.com/mrjustinstudio
+    name: bindarr
+    sources:
+    - https://github.com/mrjustinstudio/bindarr
+    type: application
+    urls:
+    - https://mrjustinstudio.github.io/bindarr/bindarr-0.8.0-beta.1.tgz
+    version: 0.8.0-beta.1
+  - annotations:
+      artifacthub.io/license: GPL-3.0-or-later
+      category: Media
+    apiVersion: v2
     appVersion: 0.7.1
-    created: "2026-12-30T16:23:52.976536996Z"
+    created: "2026-12-30T22:53:26.799688511Z"
     description: '*arr-style manager for ebooks, audiobooks, comics, and magazines.
       A single Book row can want multiple formats simultaneously (e.g. ebook + audiobook).
       Pairs with Prowlarr + qBittorrent. '
@@ -37,7 +68,7 @@ entries:
       category: Media
     apiVersion: v2
     appVersion: 0.7.0
-    created: "2026-12-30T16:23:52.976242571Z"
+    created: "2026-12-30T22:53:26.799412289Z"
     description: '*arr-style manager for ebooks, audiobooks, comics, and magazines.
       A single Book row can want multiple formats simultaneously (e.g. ebook + audiobook).
       Pairs with Prowlarr + qBittorrent. '
@@ -63,4 +94,4 @@ entries:
     urls:
     - https://mrjustinstudio.github.io/bindarr/bindarr-0.7.0.tgz
     version: 0.7.0
-generated: "2026-12-30T16:23:52.97577289Z"
+generated: "2026-12-30T22:53:26.798921449Z"

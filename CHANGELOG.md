@@ -6,6 +6,41 @@ What changes in each version of Bindarr. The format follows
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-30
+
+A security fix. What to do:
+
+1. Update soon, especially if anything other than you can set a book's title, author or series
+   (metadata from Open Library or Hardcover, which anyone can edit, and reading lists).
+2. Then look in your library folder, and in the folder that holds it, for a book filed in an
+   odd place: a file or folder named `..`, `...epub` or similar, a book's files sitting at the
+   top of the library folder instead of in an author's folder, or a book whose file is outside
+   the library folder. In Bindarr, a book's page shows where each file is.
+3. Move any you find to where they belong, or delete them yourself.
+
+A book that 0.7.0 already filed outside the library, or at its root, stays where it is:
+0.7.1 never removes a file or folder outside the library folder, the library folder itself, or
+a folder holding it, not when you delete the book or its file, not on Search again and not on
+an upgrade (the better copy goes inside the library and the old one is left). Bindarr says the
+file was kept, not deleted, and writes a warning to the log.
+
+### Security
+- Fixed: a title, author or series of `..` could file a book outside the library folder,
+  and a later upgrade or delete could then remove the library folder itself. Names can no
+  longer climb out, every path is checked to stay inside the library, and the recycle bin
+  never removes the library folder, a folder holding it, or anything outside it.
+- Fixed: when Bindarr kept a file (as above), deleting a book or its file, and Search again,
+  said the file had been deleted.
+- Changed by this: a file you linked to a book by hand from outside the library folder is no
+  longer deleted by Bindarr; delete it yourself.
+- Fixed: a signed-in change that the browser marks as coming from another site (another app
+  on the same NAS included) is refused unless it carries Bindarr's own `X-Requested-With`
+  header, which another site can't add. Scripts using the API key aren't affected.
+- Fixed: the blackhole client could be pointed outside its completed folder by a release's
+  own name (`/etc`, `../..`).
+- Fixed: links inside a download are no longer imported (a link could point at any file
+  Bindarr can read).
+
 ### Changed
 - Releases: a tag with a hyphen (`v1.0.0-rc1`) is published as a pre-release and doesn't move
   the image's `latest` tag or the Homebrew tap.

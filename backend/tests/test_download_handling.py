@@ -327,7 +327,8 @@ def test_recycle_moves_and_logs(tmp_path, monkeypatch):
 
 
 def test_recycle_off_deletes(tmp_path):
-    f = tmp_path / "a.epub"
+    f = tmp_path / "library" / "a.epub"
+    f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text("x")
     assert recycle.remove(f, "t") == "deleted" and not f.exists()
     assert recycle.remove(f, "t") == "missing"

@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import os
 import shutil
 import time
 from pathlib import Path
@@ -107,13 +108,27 @@ class _Blackhole:
             raise DownloadClientUnavailable(f"Can't write to the watch folder: {e.strerror or e}") from None
         return {"version": ""}
 
+    def _inside_completed(self, name: str) -> Path | None:
+        """Where the program saves a release called `name`, or None when the
+        name (the release's own, from a stranger) would point outside the
+        completed folder: "/etc", "../../media", a NUL."""
+        if not name or "\x00" in name or Path(name).is_absolute() or ".." in Path(name).parts:
+            return None
+        root = os.path.abspath(self.completed)
+        path = os.path.abspath(os.path.join(root, name))
+        try:
+            inside = os.path.commonpath([root, path]) == root and path != root
+        except ValueError:
+            inside = False
+        return Path(path) if inside else None
+
     async def list(self, category: str | None = None) -> list[DownloadJob]:
         now = time.time()
         jobs: list[DownloadJob] = []
         for job_id, e in self._load().items():
-            path = self.completed / e["name"]
+            path = self._inside_completed(e["name"])
             state, progress, size, done = "queuedDL", 0.0, None, False
-            if path.exists():
+            if path is not None and path.exists():
                 newest, size = _newest_and_size(path)
                 if now - newest >= SETTLE_SECONDS:
                     state, progress, done = "completed", 1.0, True

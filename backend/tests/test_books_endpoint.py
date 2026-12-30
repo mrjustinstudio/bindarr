@@ -441,7 +441,8 @@ def test_delete_edition_keeps_file_by_default(tmp_path):
 
 def test_delete_edition_with_file_removes_file(tmp_path):
     book_id = _seed()
-    real_file = tmp_path / "h.epub"
+    real_file = tmp_path / "library" / "h.epub"
+    real_file.parent.mkdir(parents=True, exist_ok=True)
     real_file.write_bytes(b"y" * 100)
     with SessionLocal() as session:
         session.add(Edition(
@@ -461,8 +462,8 @@ def test_delete_edition_with_file_removes_file(tmp_path):
 
 def test_delete_edition_with_audiobook_folder_rmtrees(tmp_path):
     book_id = _seed()
-    folder = tmp_path / "audiobook"
-    folder.mkdir()
+    folder = tmp_path / "library" / "audiobook"
+    folder.mkdir(parents=True)
     (folder / "ch01.mp3").write_bytes(b"a" * 50)
     (folder / "ch02.mp3").write_bytes(b"b" * 50)
     with SessionLocal() as session:
@@ -537,9 +538,10 @@ def test_delete_book_drops_book_editions_and_grabs():
 
 def test_delete_book_with_files_removes_them(tmp_path):
     book_id = _seed()
-    real_file = tmp_path / "x.epub"
+    real_file = tmp_path / "library" / "x.epub"
+    real_file.parent.mkdir(parents=True, exist_ok=True)
     real_file.write_bytes(b"x" * 100)
-    audiobook_dir = tmp_path / "audiobook"
+    audiobook_dir = tmp_path / "library" / "audiobook"
     audiobook_dir.mkdir()
     (audiobook_dir / "ch01.mp3").write_bytes(b"a" * 50)
 

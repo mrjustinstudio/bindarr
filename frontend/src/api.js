@@ -17,8 +17,12 @@ export function _refreshApiKey() {
   API_KEY = readApiKey();
 }
 
+// X-Requested-With marks a change as Bindarr's own page: the server refuses
+// a signed-in change that a browser says came from another site without it.
 function authHeaders() {
-  return API_KEY ? { 'X-Api-Key': API_KEY } : {};
+  const h = { 'X-Requested-With': 'bindarr' };
+  if (API_KEY) h['X-Api-Key'] = API_KEY;
+  return h;
 }
 
 async function check(r) {

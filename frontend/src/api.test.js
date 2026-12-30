@@ -66,6 +66,16 @@ describe('api wrappers', () => {
     }
   });
 
+  test('mark every request as Bindarr\'s own page (X-Requested-With)', async () => {
+    setMetaKey('');
+    await getJSON('/x');
+    await postJSON('/x', { ok: 1 });
+    await del('/x');
+    for (const call of captured) {
+      expect(call.init.headers['X-Requested-With']).toBe('bindarr');
+    }
+  });
+
   test('preserve Content-Type on JSON-body methods', async () => {
     setMetaKey('k');
     await postJSON('/x', { a: 1 });

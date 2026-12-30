@@ -314,6 +314,23 @@ def _is_docs_path(path: str) -> bool:
     return any(path == p or path.startswith(p + "/") for p in _DOCS_PATHS)
 
 
+def _cross_site_write(request: Request) -> bool:
+    """A signed-in change a browser says came from somewhere else: CSRF.
+
+    Browsers mark every request with Sec-Fetch-Site. A change (not GET or
+    HEAD) from another origin, including another app on the same NAS
+    ("same-site"), must carry X-Requested-With, which Bindarr's pages always
+    send and another site can't add without a CORS preflight Bindarr never
+    allows. Clients that aren't browsers send no Sec-Fetch-Site and use the
+    API key anyway."""
+    if request.method in ("GET", "HEAD", "OPTIONS"):
+        return False
+    site = (request.headers.get("sec-fetch-site") or "").lower()
+    if site in ("", "same-origin", "none"):
+        return False
+    return not request.headers.get("x-requested-with")
+
+
 class ApiKeyMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         path = request.url.path
@@ -363,6 +380,11 @@ class ApiKeyMiddleware(BaseHTTPMiddleware):
             cookie = request.cookies.get(SESSION_COOKIE) or ""
             secret = get_session_secret()
             if cookie and secret and verify_session_token(cookie, secret):
+                if _cross_site_write(request):
+                    return JSONResponse(
+                        {"detail": "That change came from another site, so Bindarr refused it."},
+                        status_code=403,
+                    )
                 return await call_next(request)
             return JSONResponse(
                 {"detail": "Authentication required", "auth_method": "forms"},

@@ -73,13 +73,19 @@ def find_magazine_file(content_path: Path) -> Path | None:
     return _find_largest(content_path, MAGAZINE_EXTS)
 
 
+def _real_file(p: Path) -> bool:
+    """A file inside a download that is itself a file, not a link: a link
+    in a download (to /etc/shadow, to another book) is never imported."""
+    return p.is_file() and not p.is_symlink()
+
+
 def has_audiobook_content(content_path: Path) -> bool:
     """Whether the content path looks like an audiobook (any audio file)."""
     if not content_path.exists():
         return False
     if content_path.is_file():
         return content_path.suffix.lower() in AUDIOBOOK_EXTS
-    return any(p.is_file() and p.suffix.lower() in AUDIOBOOK_EXTS for p in content_path.rglob("*"))
+    return any(_real_file(p) and p.suffix.lower() in AUDIOBOOK_EXTS for p in content_path.rglob("*"))
 
 
 def _find_largest(content_path: Path, allowed: set[str]) -> Path | None:
@@ -88,7 +94,7 @@ def _find_largest(content_path: Path, allowed: set[str]) -> Path | None:
     if content_path.is_file():
         return content_path if content_path.suffix.lower() in allowed else None
     candidates = [
-        p for p in content_path.rglob("*") if p.is_file() and p.suffix.lower() in allowed
+        p for p in content_path.rglob("*") if _real_file(p) and p.suffix.lower() in allowed
     ]
     if not candidates:
         return None
@@ -140,7 +146,7 @@ def _copy_tree(source: Path, destination: Path) -> None:
         for name in files:
             src_file = Path(src_root) / name
             dst_file = dst_root / name
-            if dst_file.exists():
+            if dst_file.exists() or src_file.is_symlink():
                 continue
             try:
                 os.link(src_file, dst_file)

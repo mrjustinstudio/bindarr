@@ -105,11 +105,31 @@ def _log(root: Path, row: list) -> None:
 
 def remove(path: Path | str, reason: str) -> str:
     """Recycle (or, with no recycle bin set, delete) a file or folder.
-    Returns "recycled", "deleted" or "missing". Raises if the move fails, so the
-    caller keeps the file rather than losing it."""
+    Returns "recycled", "deleted", "kept" or "missing". Raises if the move fails, so the
+    caller keeps the file rather than losing it. "kept" means it was left where it is: it
+    is the library folder, holds it, or is outside it (a book 0.7.0 filed outside the
+    library stays there, and Bindarr never removes it)."""
     path = Path(path)
     if not path.exists() and not path.is_symlink():
         return "missing"
+    # Never the library folder itself, or a folder holding it: a bad path
+    # (a book once filed at the folder's root) must not take the library.
+    here = os.path.abspath(path)
+    top = os.path.abspath(settings.library_dir)
+    try:
+        holds = os.path.commonpath([here, top]) == here
+    except ValueError:  # another drive (Windows)
+        holds = False
+    if holds:
+        log.warning("recycle: refused to remove %s; it is or holds the library folder (%s)", path, reason)
+        return "kept"
+    try:
+        inside = os.path.commonpath([here, top]) == top
+    except ValueError:  # another drive (Windows)
+        inside = False
+    if not inside:
+        log.warning("recycle: left %s where it is; it is outside the library folder %s (%s)", path, top, reason)
+        return "kept"
     root = bin_path()
     if root is None:
         if path.is_dir() and not path.is_symlink():

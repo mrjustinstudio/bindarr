@@ -228,7 +228,8 @@ def delete_book(
             path = Path(edition.file_path)
             try:
                 # To the recycle bin when one is set.
-                if recycle.remove(path, "Book deleted in Bindarr") != "missing":
+                # "kept" (left where it is) and "missing" aren't deletions.
+                if recycle.remove(path, "Book deleted in Bindarr") in ("recycled", "deleted"):
                     files_deleted += 1
             except Exception as e:
                 log.warning("could not delete %s: %s", path, e)
@@ -284,7 +285,7 @@ def delete_edition(
         path = Path(edition.file_path)
         try:
             # To the recycle bin when one is set.
-            file_deleted = recycle.remove(path, "Edition deleted in Bindarr") != "missing"
+            file_deleted = recycle.remove(path, "Edition deleted in Bindarr") in ("recycled", "deleted")
         except Exception as e:
             log.warning("could not delete %s: %s", path, e)
 
@@ -667,6 +668,6 @@ def search_again(
     background_tasks.add_task(grab_sweep.grab_for_books, [book.id])
     return {
         "blocked": blocked,
-        "deleted": path.name if gone != "missing" else None,
+        "deleted": path.name if gone in ("recycled", "deleted") else None,
         "searching": True,
     }

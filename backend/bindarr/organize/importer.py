@@ -30,6 +30,7 @@ Available placeholders:
 """
 
 from dataclasses import dataclass
+import os
 from pathlib import Path
 
 from .. import runtime_config
@@ -126,14 +127,21 @@ def render_relative(book: Book, edition: Edition, source_suffix: str | None = No
     # (slashes/backslashes stripped) so split-on-/ recovers exactly the
     # template's own path-separator slashes. Empty segments collapse so
     # a missing-series book doesn't leave a "//" in its path.
-    parts = [seg.strip() for seg in rendered.split("/")]
+    parts = [_segment(seg.strip()) for seg in rendered.split("/")]
     parts = [seg for seg in parts if seg]
     return Path(*parts) if parts else Path(_safe(rendered) or "untitled")
 
 
 def render_path(book: Book, edition: Edition, source_suffix: str | None = None) -> Path:
     """Absolute on-disk destination under library_dir."""
-    return settings.library_dir / render_relative(book, edition, source_suffix)
+    base = settings.library_dir
+    dest = base / render_relative(book, edition, source_suffix)
+    # Belt and braces after _safe: the destination is strictly inside base.
+    root = os.path.abspath(base)
+    full = os.path.abspath(dest)
+    if os.path.commonpath([root, full]) != root or full == root:
+        raise OutsideLibrary(f"{dest} is not inside the library folder {base}")
+    return dest
 
 
 def plan_import(source: Path, book: Book, edition: Edition) -> ImportPlan:
@@ -156,4 +164,27 @@ def _safe(value: str) -> str:
     # set. Each placeholder value passes through this before format,
     # so a "AC/DC"-style author name can't smuggle a path separator
     # into a segment that's supposed to be a single component.
-    return "".join(c for c in value if c not in '<>:"/\\|?*').strip()
+    # Control characters (NUL included) go too, and a value that is only
+    # dots ("..", from someone else's metadata or reading list) becomes "_":
+    # it can never climb out of the library folder.
+    out = "".join(c for c in value if c not in '<>:"/\\|?*' and ord(c) >= 32).strip()
+    return _segment(out)
+
+
+# Names Windows keeps for devices: a file called CON.epub can't be made there.
+_WINDOWS_DEVICES = frozenset(
+    {"con", "prn", "aux", "nul"} | {f"com{i}" for i in range(1, 10)} | {f"lpt{i}" for i in range(1, 10)}
+)
+
+
+def _segment(seg: str) -> str:
+    """One path segment that stays where it is put."""
+    if seg and set(seg) == {"."}:
+        return "_"
+    if os.name == "nt" and seg.split(".")[0].lower() in _WINDOWS_DEVICES:
+        return seg + "_"
+    return seg
+
+
+class OutsideLibrary(ValueError):
+    """A rendered path that would leave its library folder; never used."""

@@ -860,3 +860,20 @@ def test_auth_status_keeps_the_username_from_signed_out_visitors():
         assert out["configured"] is True and out["username"] is None
         c.post("/api/auth/login", json={"username": "admin", "password": "hunter22!"})
         assert c.get("/api/auth/status").json()["username"] == "admin"
+
+
+def test_a_change_from_another_site_is_refused():
+    """CSRF (0.7.1): a browser marks the request as from another site (another
+    app on the same NAS counts). Without X-Requested-With, which Bindarr's
+    pages send, a signed-in change is refused; reads and Bindarr's own page
+    still work."""
+    _setup_forms_auth()
+    with TestClient(app) as c:
+        c.post("/api/auth/login", json={"username": "admin", "password": "hunter22!"})
+        for site in ("same-site", "cross-site"):
+            r = c.post("/api/security/api-key/generate", headers={"Sec-Fetch-Site": site})
+            assert r.status_code == 403, site
+        assert c.get("/api/authors", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 200
+        assert c.post("/api/security/api-key/generate",
+                      headers={"Sec-Fetch-Site": "same-site", "X-Requested-With": "bindarr"}).status_code == 200
+        assert c.post("/api/security/api-key/generate", headers={"Sec-Fetch-Site": "same-origin"}).status_code == 200

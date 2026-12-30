@@ -39,7 +39,10 @@ from ..services.queue_watcher import poll_once
 from ..services.import_lists import sync_all as sync_import_lists
 from ..services.rescan import rescan_all
 from ..services.sweep import sweep_once
+from ..services.logbuffer import redact
 from ..words import keep, tr, tr_n
+
+log = logging.getLogger(__name__)
 
 
 _LOOP_RUNNERS = {
@@ -87,7 +90,7 @@ async def _probe_prowlarr() -> dict:
         return {
             "configured": True,
             "ok": False,
-            "error": tr("Connection failed: {reason}", reason=str(e)),
+            "error": tr("Connection failed: {reason}", reason=redact(str(e))),
         }
     return {"configured": True, "ok": True, "error": None, **info}
 
@@ -106,25 +109,53 @@ async def _probe_download_client() -> dict:
     return {"configured": True, "error": None, **result, **meta}
 
 
-def _probe_db_write() -> dict:
-    """Round-trip a setting through runtime_config.
+_PROBE_KEY = "_health_probe"
 
-    Catches conditions where the SQLite file is read-only / out of
-    space / locked by an external process. Cheap — a single
-    write+read+delete cycle. Failures here are infrastructure-level
-    and worth surfacing distinctly from the upstream-integration
-    failures Prowlarr/qBittorrent probes report."""
-    import secrets
-    key = f"_health_probe_{secrets.token_hex(4)}"
+
+def _probe_db_write() -> dict:
+    """Write a row, read it back and delete it in one transaction, then
+    commit: a real write to the file that leaves nothing behind (an older
+    build kept a row per call). Catches a read-only, full or locked file."""
+    from .. import db as _dbm
+    from ..models import Setting
+
     try:
-        runtime_config.set_(key, "ok")
-        echo = runtime_config.get(key)
-        if echo != "ok":
-            return {"ok": False, "error": tr("round-trip mismatch")}
-        runtime_config.set_(key, "")
+        with _dbm.SessionLocal() as session:
+            row = session.merge(Setting(key=_PROBE_KEY, value="ok"))
+            session.flush()
+            if session.get(Setting, _PROBE_KEY).value != "ok":
+                return {"ok": False, "error": tr("round-trip mismatch")}
+            session.delete(row)
+            session.commit()
         return {"ok": True}
-    except Exception as e:  # noqa: BLE001
-        return {"ok": False, "error": str(e)}
+    except Exception:  # noqa: BLE001
+        # The exception's own text stays in the log (it can hold paths).
+        log.warning("health: the database couldn't be written", exc_info=True)
+        return {"ok": False, "error": tr("Bindarr couldn't write to its database. The log has the details.")}
+
+
+def remove_probe_rows() -> int:
+    """Rows older builds' health probe left in settings (_health_probe_<hex>).
+    Run once at startup."""
+    from sqlalchemy import or_
+
+    from .. import db as _dbm
+    from ..models import Setting
+
+    try:
+        with _dbm.SessionLocal() as session:
+            n = (
+                session.query(Setting)
+                .filter(or_(Setting.key == _PROBE_KEY, Setting.key.like("\\_health\\_probe\\_%", escape="\\")))
+                .delete(synchronize_session=False)
+            )
+            session.commit()
+        if n:
+            log.info("startup: removed %d leftover health-check rows", n)
+        return n
+    except Exception:  # noqa: BLE001
+        log.warning("startup: couldn't remove leftover health-check rows", exc_info=True)
+        return 0
 
 
 def _probe_disk_space() -> dict:
@@ -147,8 +178,9 @@ def _probe_disk_space() -> dict:
             "total_bytes": usage.total,
             "low_space": usage.free < 1 * 1024 * 1024 * 1024,  # under 1 GB
         }
-    except Exception as e:  # noqa: BLE001
-        return {"ok": False, "error": str(e)}
+    except Exception:  # noqa: BLE001
+        log.warning("health: the library disk couldn't be read", exc_info=True)
+        return {"ok": False, "error": tr("Bindarr couldn't read the library disk. The log has the details.")}
 
 
 @router.get("/system/health")
@@ -166,6 +198,10 @@ async def system_health() -> dict:
     prowlarr, download_client = await asyncio.gather(
         _probe_prowlarr(), _probe_download_client()
     )
+    # Admin only. No traceback: the probes send set messages, Bindarr's own "set it up" words, an HTTP
+    # status, or a connection error's reason passed through logbuffer.redact (a reason is what an admin
+    # needs to fix the address).
+    # codeql[py/stack-trace-exposure]
     return {
         "prowlarr": prowlarr,
         "download_client": download_client,
@@ -2502,6 +2538,9 @@ def calibre_scan(path: str) -> dict:
     book count + a small sample so the operator can verify the path
     before committing to an import."""
     library_root = Path(path)
+    # Admin only (Settings > Maintenance > Calibre import): the library folder is the admin's choice.
+    # Paths read from its metadata.db are kept inside it (services/calibre.py, inside()).
+    # codeql[py/path-injection]
     if not library_root.is_dir():
         raise HTTPException(status_code=400, detail=tr("not a directory: {path}", path=path))
     try:
@@ -2519,6 +2558,9 @@ def calibre_import(path: str) -> dict:
     Calibre library paths directly. Operator can later move/migrate
     files using the per-edition path repair or rename actions."""
     library_root = Path(path)
+    # Admin only (Settings > Maintenance > Calibre import): the library folder is the admin's choice.
+    # Paths read from its metadata.db are kept inside it (services/calibre.py, inside()).
+    # codeql[py/path-injection]
     if not library_root.is_dir():
         raise HTTPException(status_code=400, detail=tr("not a directory: {path}", path=path))
     try:
@@ -3128,8 +3170,10 @@ def _local_checks() -> list[dict]:
         elif ms["pending"]:
             detail = tr("Migrations not applied: {pending}. Restart Bindarr.", pending=ms["pending"])
         add("schema", keep("Database schema is current"), not detail, detail)
-    except Exception as e:  # noqa: BLE001
-        add("schema", keep("Database schema is current"), False, str(e))
+    except Exception:  # noqa: BLE001
+        log.warning("health: the schema couldn't be read", exc_info=True)
+        add("schema", keep("Database schema is current"), False,
+            tr("Bindarr couldn't read the database schema. The log has the details."))
     if (settings.data_dir / RESTORE_PENDING_FILENAME).exists():
         add("restore_pending", keep("No restore waiting"), False,
             tr("A restore is staged and applies at the next restart."), level="warn")
@@ -3193,6 +3237,8 @@ def system_checks() -> dict:
 
     checks = _local_checks()
     backups = _backup.list_backups()
+    # Admin only. Each check's detail is a set message; exception text stays in the log (_local_checks).
+    # codeql[py/stack-trace-exposure]
     return {
         "version": __version__,
         "update": update_check.status(),
@@ -3212,14 +3258,25 @@ def system_checks() -> dict:
     }
 
 
+HEALTH_CACHE_SECONDS = 5
+_HEALTH_CACHE: list = []  # [monotonic time, ok]
+
+
 @router.get("/health")
 def health():
     """Open without sign-in, for uptime monitors and container health checks:
     only ok/fail and the version. Details are at /api/system/checks."""
-    try:
-        ok = all(c["ok"] for c in _local_checks() if c["level"] == "fail")
-    except Exception:  # noqa: BLE001
-        ok = False
+    # Open without sign-in: one answer is kept for a few seconds, so a flood
+    # of calls is not a flood of database writes.
+    now = time.monotonic()
+    if _HEALTH_CACHE and now - _HEALTH_CACHE[0] < HEALTH_CACHE_SECONDS:
+        ok = _HEALTH_CACHE[1]
+    else:
+        try:
+            ok = all(c["ok"] for c in _local_checks() if c["level"] == "fail")
+        except Exception:  # noqa: BLE001
+            ok = False
+        _HEALTH_CACHE[:] = [now, ok]
     from fastapi.responses import JSONResponse
 
     return JSONResponse(

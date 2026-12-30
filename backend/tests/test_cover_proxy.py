@@ -163,6 +163,8 @@ def test_only_web_addresses_are_fetched(monkeypatch, url):
     "127.0.0.1", "10.0.0.5", "192.168.1.10", "172.16.0.2", "169.254.169.254", "100.64.0.1",
     "0.0.0.0", "::1", "fe80::1", "fd00::5", "::ffff:192.168.1.10", "::ffff:127.0.0.1",
     "2002:c0a8:010a::1", "224.0.0.1",
+    # NAT64: the well-known prefix unwraps to the IPv4 address inside it
+    "64:ff9b::c0a8:101", "64:ff9b::7f00:1", "64:ff9b::a00:5", "64:ff9b:1::c0a8:101",
 ])
 def test_a_name_that_points_at_home_is_refused(monkeypatch, ip):
     _names(monkeypatch, {"nas.example.org": [ip]})
@@ -404,3 +406,9 @@ def test_the_pages_load_pictures_only_from_bindarr():
         policy = c.get("/api/health").headers["content-security-policy"]
     img = next(d for d in policy.split("; ") if d.startswith("img-src"))
     assert img == "img-src 'self' data: blob:"
+
+
+def test_nat64_of_a_public_address_is_still_public():
+    from bindarr.services import cover_proxy
+    assert cover_proxy._is_public(ipaddress.ip_address("64:ff9b::808:808"))
+    assert not cover_proxy._is_public(ipaddress.ip_address("64:ff9b::c0a8:101"))

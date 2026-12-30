@@ -1,4 +1,4 @@
-import { t } from './i18n.js';
+import { currentLanguage, t } from './i18n.js';
 
 // URL base (Settings > Host): the server writes it into
 // <meta name="bindarr-url-base">, e.g. "/bindarr"; empty at the root.
@@ -65,8 +65,11 @@ export function _refreshApiKey() {
 // X-Requested-With on every request: a signed-in change (POST, PUT, PATCH,
 // DELETE) must carry it. Another website can't add it without asking first
 // (CORS), and Bindarr never says yes, so it can't make changes in your name.
+// Accept-Language is the language the page shows (the one picked in the user
+// menu, not only the browser's), so errors, test results and the other words
+// the server sends come in that language too.
 function authHeaders() {
-  const h = { 'X-Requested-With': 'bindarr' };
+  const h = { 'X-Requested-With': 'bindarr', 'Accept-Language': currentLanguage() };
   if (API_KEY) h['X-Api-Key'] = API_KEY;
   return h;
 }

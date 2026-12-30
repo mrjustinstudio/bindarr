@@ -263,4 +263,6 @@ def file_path(name: str) -> Path | None:
     if d is None or not FILE_NAME_RE.match(name or ""):
         return None
     p = d / name
+    # name matched FILE_NAME_RE (bindarr.log or bindarr.log.N) above, so p is always inside the log folder.
+    # codeql[py/path-injection]
     return p if p.is_file() else None

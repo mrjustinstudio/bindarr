@@ -30,6 +30,7 @@ manual file linker does.
 from __future__ import annotations
 
 import logging
+import os
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -38,6 +39,7 @@ from pathlib import Path
 from .. import db
 from ..models import Author, Book, Edition, MediaFormat
 from . import book_status
+from .moving_over.safety import inside
 from ..words import tr
 
 log = logging.getLogger(__name__)
@@ -74,9 +76,14 @@ class CalibreBook:
 
 def _connect(library_root: Path) -> sqlite3.Connection:
     db_path = library_root / "metadata.db"
-    if not db_path.exists():
+    # metadata.db in the folder an admin chose (see api/system.py calibre_scan).
+    # codeql[py/path-injection]
+    if not db_path.is_file():
         raise FileNotFoundError(tr("metadata.db not found at {path}", path=db_path))
-    conn = sqlite3.connect(str(db_path))
+    # Read only: Bindarr never writes to a Calibre library.
+    # Opened read only, in the folder an admin chose.
+    # codeql[py/path-injection]
+    conn = sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -89,6 +96,7 @@ def _fetch_books(library_root: Path) -> list[CalibreBook]:
     knows about but whose underlying file is missing — those get
     filtered out so we don't register Editions whose file_path 404s.
     """
+    library_root = Path(os.path.abspath(library_root))
     out: dict[int, CalibreBook] = {}
     with _connect(library_root) as conn:
         cursor = conn.execute(
@@ -171,9 +179,13 @@ def _fetch_books(library_root: Path) -> list[CalibreBook]:
             if book_path is None:
                 continue
             ext = (row["format"] or "").lower()
-            file_path = book_path / f"{row['name']}.{ext}"
-            if file_path.exists():
-                book.formats.append((row["format"], file_path))
+            # metadata.db's names are data: a file only counts when it is
+            # inside the library (no .., no link out of it).
+            safe = inside(str(book_path / f"{row['name']}.{ext}"), [str(library_root)])
+            # safe is inside the library (inside() follows links and refuses ..).
+            # codeql[py/path-injection]
+            if safe and os.path.isfile(safe):
+                book.formats.append((row["format"], Path(safe)))
 
     # Drop books with no on-disk formats — they'd produce Editions
     # whose file_path is broken from the start.
@@ -187,8 +199,11 @@ def _book_path(library_root: Path, book_id: int, conn: sqlite3.Connection) -> Pa
     ).fetchone()
     if row is None or not row["path"]:
         return None
-    candidate = library_root / row["path"]
-    return candidate if candidate.exists() else None
+    # books.path comes from metadata.db: keep it inside the library.
+    safe = inside(str(library_root / row["path"]), [str(library_root)])
+    # safe is inside the library (inside() follows links and refuses ..).
+    # codeql[py/path-injection]
+    return Path(safe) if safe and os.path.isdir(safe) else None
 
 
 def scan_calibre_library(library_root: Path) -> dict:

@@ -96,6 +96,9 @@ async def lifespan(app: FastAPI):
     existing_install = _db.has_tables()
     init_db()
     apply_auth_default(existing_install)
+    from .api.system import remove_probe_rows
+
+    remove_probe_rows()  # rows an older build's health check left behind
     base = urlbase.load()
     if base:
         log.info("Serving under URL base %s", base)

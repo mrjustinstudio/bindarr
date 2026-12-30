@@ -81,6 +81,9 @@ class ImportIn(BaseModel):
 
 @router.post("/scan", response_model=ScanOut)
 def scan(payload: ScanIn) -> ScanOut:
+    # Admin only (POST /api/import/...): manual import reads files from any folder the admin points at
+    # (as Radarr's does); it only reads there and links or copies into the library.
+    # codeql[py/path-injection]
     root = Path(payload.path).expanduser()
     if not root.exists():
         raise HTTPException(status_code=400, detail=tr("path not found: {path}", path=root))
@@ -162,6 +165,9 @@ def _candidate_from_file(f: Path) -> Candidate | None:
 def run_import(
     payload: ImportIn, background: BackgroundTasks, session: Session = Depends(get_session)
 ) -> dict:
+    # Admin only (POST /api/import/...): manual import reads files from any folder the admin points at
+    # (as Radarr's does); it only reads there and links or copies into the library.
+    # codeql[py/path-injection]
     source = Path(payload.path).expanduser()
     if not source.exists():
         raise HTTPException(status_code=400, detail=tr("path not found: {path}", path=source))

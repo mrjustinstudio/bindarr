@@ -59,6 +59,8 @@ def _check_path(session: Session, raw: str, skip_id: int | None = None) -> str:
     path = Path(raw.strip())
     if not path.is_absolute():
         raise FolderError("Give the whole path, starting from the top (like /books or D:\\Books).")
+    # Admin only (Settings > Library folders): choosing any folder on the server is the feature, as in Radarr.
+    # codeql[py/path-injection]
     if not path.is_dir():
         raise FolderError(tr("Bindarr can't see a folder at {path}. Check the path and that it's mounted.", path=path))
     mine = os.path.normcase(os.path.abspath(str(path)))

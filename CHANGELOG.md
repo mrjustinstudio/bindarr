@@ -60,6 +60,21 @@ changes it, and everything you set up keeps working. Two things to know:
   `metadata_keys_refused` in `GET /api/settings`).
 
 ### Security
+- Fixed: each health check (`/api/health`, which is open, System → Status and the dashboard)
+  left a row in the database, so an uptime monitor, or anyone who could reach the address, grew
+  the database and its backups. The check now writes and deletes in one go, `/api/health` keeps
+  its answer for 5 seconds, and rows an older build left are removed at startup. (0.7.1 has no
+  open `/api/health`; its dashboard left one row per visit.)
+- Fixed (admin only, also in 0.7.1): the older Calibre import (Settings → Maintenance) took the
+  folders and file names in a library's `metadata.db` as they were, so a made-up `metadata.db` could
+  register a file outside the library, like Bindarr's own database, as an edition that Bindarr
+  could later rename or delete. Only files inside the library count now, and `metadata.db` is
+  opened read only.
+- Fixed (admin only, also in 0.7.1): some errors sent an exception's own text to the page (the
+  Status checks, Retry on several downloads). They now say what failed and the log has the
+  details. A connection error's reason still shows, with any key in it blanked out.
+- Covers: a name pointing at a NAT64 address (`64:ff9b::/96`) is checked as the IPv4 address
+  inside it, so on a network with NAT64 it can't reach a machine at home.
 - Covers from the metadata sites now come through Bindarr (`GET /api/covers?url=`), so pages
   load pictures only from Bindarr itself (`img-src 'self' data: blob:`, no longer any https or
   http site) and Google Books and the others no longer see who looks at which book. Bindarr
@@ -255,6 +270,11 @@ changes it, and everything you set up keeps working. Two things to know:
   backed up before an upgrade changes it; a failed step leaves it as it was.
 
 ### Changed
+- The words the server sends (errors, test results, the setup checklist, System → Status
+  checks, System → Events) come in the language picked in the user menu. Before, they came in
+  the browser's language, so English in a German page if the browser was set to English.
+- System → Status has the Save changes bar, so unticking "Check for new versions every day"
+  is saved. Before, the tick changed on the page but could never be saved.
 - The sign-in page opens no live-updates connection until someone has signed in (the server
   only refused it and the browser logged an error), and is the page's main part for screen
   readers.

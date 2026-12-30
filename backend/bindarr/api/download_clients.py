@@ -4,6 +4,7 @@ from fastapi import APIRouter, HTTPException
 from .. import download
 from ..download import CLIENTS, DownloadClientUnavailable
 from ..services.connection_tests import record_test
+from ..services.logbuffer import redact
 from ..words import tr
 
 router = APIRouter()
@@ -56,7 +57,7 @@ async def run_test(name: str) -> dict:
             "error": tr("{client} returned {status}", client=cls.label, status=e.response.status_code),
         }
     except httpx.HTTPError as e:
-        return {"ok": False, "error": tr("Connection failed: {reason}", reason=str(e))}
+        return {"ok": False, "error": tr("Connection failed: {reason}", reason=redact(str(e)))}
     return {"ok": True, **info}
 
 

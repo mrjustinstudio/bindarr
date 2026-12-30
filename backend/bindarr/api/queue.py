@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -12,6 +13,8 @@ from ..services import path_mappings
 from ..services.import_pipeline import import_grab
 from ..services.queue_watcher import MANAGED_CATEGORY, poll_once
 from ..words import tr
+
+log = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -223,6 +226,8 @@ async def bulk_retry(
     try:
         client = get_active_client()
     except DownloadClientUnavailable as e:
+        # Admin only. DownloadClientUnavailable's text is Bindarr's own "set it up in Settings" message, no traceback.
+        # codeql[py/stack-trace-exposure]
         return {
             "retried": 0,
             "skipped": skipped + len(grabs),
@@ -231,11 +236,13 @@ async def bulk_retry(
 
     try:
         torrents = path_mappings.localize_jobs(await client.list(category=MANAGED_CATEGORY))
-    except Exception as e:
+    except Exception:  # noqa: BLE001
+        # The client's own error can hold its address and key: log it, say less.
+        log.warning("bulk retry: the download client's list failed", exc_info=True)
         return {
             "retried": 0,
             "skipped": skipped + len(grabs),
-            "errors": [f"download client: {e}"],
+            "errors": [tr("The download client didn't answer. The log has the details.")],
         }
 
     by_hash = {t.client_id: t for t in torrents}
@@ -255,8 +262,9 @@ async def bulk_retry(
                 retried += 1
             else:
                 errors.append(f"{grab.id}: {grab.error or 'import failed'}")
-        except Exception as e:  # noqa: BLE001
-            errors.append(f"{grab.id}: {e}")
+        except Exception:  # noqa: BLE001
+            log.warning("bulk retry: import of grab %s failed", grab.id, exc_info=True)
+            errors.append(f"{grab.id}: " + tr("The import failed. The log has the details."))
     return {"retried": retried, "skipped": skipped, "errors": errors}
 
 

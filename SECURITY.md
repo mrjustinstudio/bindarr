@@ -30,6 +30,8 @@ reporting: `docker compose pull`, then `docker compose up -d`.
 Anything that lets someone:
 
 - use Bindarr or its API without signing in or without the API key;
+- do, as a person with the User role, what only an admin may: open Settings or System, start
+  downloads, delete books, or see or change other people's accounts;
 - read the keys and passwords stored in Bindarr (Prowlarr, download clients, metadata services,
   notification channels, reading lists, the API key itself);
 - run scripts in Bindarr's pages, for example through a book's title or description;

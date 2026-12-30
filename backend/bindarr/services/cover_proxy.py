@@ -93,9 +93,23 @@ def check_url(url: str) -> tuple[str, str, int, str]:
     return scheme, parts.hostname.lower().rstrip("."), port, path
 
 
+# NAT64's well-known prefix (RFC 6052): 64:ff9b::c0a8:101 reaches 192.168.1.1 on a
+# network with NAT64, yet Python counts the whole prefix as global. Its local-use
+# prefix 64:ff9b:1::/48 (RFC 8215) can embed an IPv4 address at several lengths,
+# so it is refused outright.
+_NAT64 = ipaddress.IPv6Network("64:ff9b::/96")
+_NAT64_LOCAL = ipaddress.IPv6Network("64:ff9b:1::/48")
+
+
+def _nat64(ip: ipaddress.IPv6Address) -> ipaddress.IPv4Address | None:
+    return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF) if ip in _NAT64 else None
+
+
 def _is_public(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     if isinstance(ip, ipaddress.IPv6Address):
-        inner = ip.ipv4_mapped or ip.sixtofour
+        if ip in _NAT64_LOCAL:
+            return False
+        inner = ip.ipv4_mapped or ip.sixtofour or _nat64(ip)
         if inner is not None:
             return _is_public(inner)
         if ip.teredo:

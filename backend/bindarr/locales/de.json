@@ -468,5 +468,10 @@
   "“{kind}” isn't a kind of book Bindarr knows.": "„{kind}“ ist keine Buchart, die Bindarr kennt.",
   "“{name}” can't be reached right now, so it can't be scanned.": "„{name}“ ist gerade nicht erreichbar und kann daher nicht gescannt werden.",
   "“{name}” is read-only, so Bindarr can't put new files there.": "„{name}“ ist schreibgeschützt, daher kann Bindarr dort keine neuen Dateien ablegen.",
-  "“{name}” is read-only, so Bindarr doesn't rename files there.": "„{name}“ ist schreibgeschützt, daher benennt Bindarr dort keine Dateien um."
+  "“{name}” is read-only, so Bindarr doesn't rename files there.": "„{name}“ ist schreibgeschützt, daher benennt Bindarr dort keine Dateien um.",
+  "Bindarr couldn't read the database schema. The log has the details.": "Bindarr konnte das Datenbankschema nicht lesen. Details stehen im Protokoll.",
+  "Bindarr couldn't read the library disk. The log has the details.": "Bindarr konnte das Bibliothekslaufwerk nicht lesen. Details stehen im Protokoll.",
+  "Bindarr couldn't write to its database. The log has the details.": "Bindarr konnte nicht in seine Datenbank schreiben. Details stehen im Protokoll.",
+  "The download client didn't answer. The log has the details.": "Der Download-Client hat nicht geantwortet. Details stehen im Protokoll.",
+  "The import failed. The log has the details.": "Der Import ist fehlgeschlagen. Details stehen im Protokoll."
 }

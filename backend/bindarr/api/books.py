@@ -348,6 +348,9 @@ def update_edition(
     if not new_path:
         raise HTTPException(status_code=400, detail="file_path is required")
     candidate = Path(new_path)
+    # Admin only (PATCH/POST /api/books/.../editions; the one API key is an admin's).
+    # Pointing an edition at a file the admin chose is the feature: files from Calibre or a restore live outside the library folders.
+    # codeql[py/path-injection]
     if not candidate.exists():
         raise HTTPException(
             status_code=400,
@@ -370,6 +373,8 @@ def update_edition(
         source=edition.source,
         download_client=edition.download_client,
         downloaded_at=edition.downloaded_at,
+        # The path the admin just saved; only whether it exists is sent back.
+        # codeql[py/path-injection]
         file_present=Path(edition.file_path).exists() if edition.file_path else None,
     )
 
@@ -406,6 +411,9 @@ def create_edition(
     if not new_path:
         raise HTTPException(status_code=400, detail="file_path is required")
     candidate = Path(new_path)
+    # Admin only (PATCH/POST /api/books/.../editions; the one API key is an admin's).
+    # Pointing an edition at a file the admin chose is the feature: files from Calibre or a restore live outside the library folders.
+    # codeql[py/path-injection]
     if not candidate.exists():
         raise HTTPException(
             status_code=400,

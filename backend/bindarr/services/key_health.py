@@ -87,6 +87,9 @@ def _rc_key(site: str) -> str:
 
 def _fingerprint(key: str) -> str:
     # Callers pass the cleaned key (saved_key), so "Bearer abc" and "abc" are one.
+    # Not a password store: a fingerprint of a saved API key, so Bindarr knows the site refused this
+    # same key before. The key itself is saved in the same database, so a slow hash would protect nothing.
+    # codeql[py/weak-sensitive-data-hashing]
     return hashlib.sha256(("bindarr-key-health:" + key).encode()).hexdigest()[:16]
 
 

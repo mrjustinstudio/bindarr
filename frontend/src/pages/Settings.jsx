@@ -82,7 +82,8 @@ export default function Settings() {
 // shares the settings view and save model: Tasks and Backup save settings.
 // The sidebar lists its pages, so there is no tab row; the save bar shows
 // only on the pages that save.
-const SYSTEM_SAVES = ['/system/tasks', '/system/backup'];
+// The System pages whose fields stage a change (Status: the daily update check) get the Save changes bar.
+export const SYSTEM_SAVES = ['/system/status', '/system/tasks', '/system/backup'];
 const SYSTEM_PAGES = labels({ status: N('Status'), tasks: N('Tasks'), backup: N('Backup'), updates: N('Updates'), events: N('Events'), logs: N('Logs') });
 export function System() {
   const { pathname } = useLocation();

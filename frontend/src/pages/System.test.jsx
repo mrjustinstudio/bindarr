@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router';
 
 import { routes } from '../router.jsx';
 import Events from './Events.jsx';
+import { SYSTEM_SAVES } from './Settings.jsx';
 
 function stubFetch(body, status = 200) {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(body), {
@@ -30,6 +31,11 @@ describe('System (DESIGN-RULES B4)', () => {
     expect(child('settings', 'schedules').element.props.to).toBe('/system/tasks');
     expect(child('settings', 'backups').element.props.to).toBe('/system/backup');
     expect(routes[0].children.find((r) => r.path === 'logs').element.props.to).toBe('/system/logs');
+  });
+
+  it('gives every page with a setting a Save changes bar', () => {
+    // Status has "Check for new versions every day"; without a bar the tick could never be saved.
+    expect(SYSTEM_SAVES).toEqual(['/system/status', '/system/tasks', '/system/backup']);
   });
 });
 

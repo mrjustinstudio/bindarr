@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { _refreshApiKey, del, getJSON, getPage, patchJSON, postJSON, putJSON } from './api.js';
+import { setLanguage } from './i18n.js';
 
 let captured;
 
@@ -71,6 +72,20 @@ describe('api wrappers', () => {
     await postJSON('/x', { a: 1 });
     expect(captured[0].init.headers['Content-Type']).toBe('application/json');
     expect(captured[0].init.body).toBe(JSON.stringify({ a: 1 }));
+  });
+
+  test('tell the server the language the page shows, not only the browser\'s', async () => {
+    await getJSON('/x');
+    expect(captured[0].init.headers['Accept-Language']).toBe('en');
+    await setLanguage('de', { remember: false });
+    try {
+      await postJSON('/x', {});
+      await del('/x');
+      expect(captured[1].init.headers['Accept-Language']).toBe('de');
+      expect(captured[2].init.headers['Accept-Language']).toBe('de');
+    } finally {
+      await setLanguage('en', { remember: false });
+    }
   });
 
   test('use /api prefix on every call', async () => {

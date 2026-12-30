@@ -210,10 +210,18 @@ def measure_path(path: Path) -> int:
     library doesn't crash a sweep).
     """
     try:
+        # Sizes only: the path is an edition's, set by an import or by an admin (api/books.py).
+        # codeql[py/path-injection]
         if path.is_file():
+            # Sizes only: the path is an edition's, set by an import or by an admin (api/books.py).
+            # codeql[py/path-injection]
             return path.stat().st_size
+        # Sizes only: the path is an edition's, set by an import or by an admin (api/books.py).
+        # codeql[py/path-injection]
         if path.is_dir():
             total = 0
+            # Sizes only: the path is an edition's, set by an import or by an admin (api/books.py).
+            # codeql[py/path-injection]
             for p in path.rglob("*"):
                 if p.is_file():
                     try:

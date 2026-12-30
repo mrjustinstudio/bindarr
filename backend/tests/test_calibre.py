@@ -141,3 +141,35 @@ def test_import_404_when_metadata_db_missing(tmp_path):
     bogus.mkdir()
     with pytest.raises(FileNotFoundError):
         scan_calibre_library(bogus)
+
+
+def test_paths_in_metadata_db_never_leave_the_library(tmp_path):
+    """metadata.db is data: a books.path or data.name with .. in it must not
+    register a file outside the library (Bindarr could later move it)."""
+    library = tmp_path / "calibre"
+    _build_calibre_library(library)
+    outside = tmp_path / "secret"
+    outside.mkdir()
+    (outside / "keys.epub").write_bytes(b"z")
+    conn = sqlite3.connect(str(library / "metadata.db"))
+    conn.execute("UPDATE books SET path = '../secret' WHERE id = 1")
+    conn.commit()
+    conn.close()
+    assert scan_calibre_library(library)["total"] == 0
+
+    conn = sqlite3.connect(str(library / "metadata.db"))
+    conn.execute("UPDATE books SET path = 'Dan Simmons/Hyperion (1)' WHERE id = 1")
+    conn.execute("UPDATE data SET name = '../../../secret/keys' WHERE id = 1")
+    conn.execute("DELETE FROM data WHERE id = 2")
+    conn.commit()
+    conn.close()
+    assert scan_calibre_library(library)["total"] == 0
+
+
+def test_the_library_is_opened_read_only(tmp_path):
+    library = tmp_path / "calibre"
+    _build_calibre_library(library)
+    before = (library / "metadata.db").read_bytes()
+    scan_calibre_library(library)
+    assert (library / "metadata.db").read_bytes() == before
+    assert not (library / "metadata.db-journal").exists()

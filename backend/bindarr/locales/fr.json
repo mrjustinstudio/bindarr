@@ -474,5 +474,10 @@
   "“{kind}” isn't a kind of book Bindarr knows.": "« {kind} » n’est pas un type de livre que Bindarr connaît.",
   "“{name}” can't be reached right now, so it can't be scanned.": "« {name} » est injoignable pour le moment, il ne peut donc pas être analysé.",
   "“{name}” is read-only, so Bindarr can't put new files there.": "« {name} » est en lecture seule, Bindarr ne peut donc pas y mettre de nouveaux fichiers.",
-  "“{name}” is read-only, so Bindarr doesn't rename files there.": "« {name} » est en lecture seule, Bindarr n’y renomme donc pas les fichiers."
+  "“{name}” is read-only, so Bindarr doesn't rename files there.": "« {name} » est en lecture seule, Bindarr n’y renomme donc pas les fichiers.",
+  "Bindarr couldn't read the database schema. The log has the details.": "Bindarr n'a pas pu lire le schéma de la base de données. Les détails sont dans le journal.",
+  "Bindarr couldn't read the library disk. The log has the details.": "Bindarr n'a pas pu lire le disque de la bibliothèque. Les détails sont dans le journal.",
+  "Bindarr couldn't write to its database. The log has the details.": "Bindarr n'a pas pu écrire dans sa base de données. Les détails sont dans le journal.",
+  "The download client didn't answer. The log has the details.": "Le client de téléchargement n'a pas répondu. Les détails sont dans le journal.",
+  "The import failed. The log has the details.": "L'importation a échoué. Les détails sont dans le journal."
 }

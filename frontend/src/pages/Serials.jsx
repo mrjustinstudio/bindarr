@@ -3,7 +3,7 @@
 // with a page of its items.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { del, getJSON, patchJSON, postJSON, withBase } from '../api.js';
+import { del, getJSON, patchJSON, postJSON, imageSrc } from '../api.js';
 import { usePageTitle } from '../usePageTitle.js';
 import { useSearch } from '../useSearch.js';
 import { Working } from '../components/Searching.jsx';
@@ -23,7 +23,7 @@ const PANEL = 'rounded-lg border border-zinc-200 bg-white p-4 dark:border-zinc-8
 
 function Cover({ url, alt }) {
   return url ? (
-    <img src={withBase(url)} alt={alt} loading="lazy" className="w-full aspect-[2/3] object-cover bg-zinc-100 dark:bg-zinc-800" />
+    <img src={imageSrc(url)} alt={alt} loading="lazy" className="w-full aspect-[2/3] object-cover bg-zinc-100 dark:bg-zinc-800" />
   ) : (
     <div className="w-full aspect-[2/3] flex items-center justify-center bg-zinc-100 text-zinc-400 text-xs dark:bg-zinc-800 dark:text-zinc-500">
       {t('No cover')}
@@ -241,7 +241,7 @@ export function Manga() {
             {results.map((r) => (
               <li key={r.foreign_id} className="flex items-center gap-3 py-2">
                 {r.cover_url ? (
-                  <img src={r.cover_url} alt="" className="h-14 w-10 object-cover rounded-sm bg-zinc-100 dark:bg-zinc-800" />
+                  <img src={imageSrc(r.cover_url)} alt="" className="h-14 w-10 object-cover rounded-sm bg-zinc-100 dark:bg-zinc-800" />
                 ) : (
                   <div className="h-14 w-10 rounded-sm bg-zinc-100 dark:bg-zinc-800" />
                 )}
@@ -375,7 +375,7 @@ export function MangaSeries() {
         <div className="flex-1 min-w-0 space-y-2">
           <h1 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">{s.name}</h1>
           <p className="text-sm text-zinc-500 dark:text-zinc-400">
-            {t('by {author}', { author: <Link to={`/authors/${s.author_id}`} className="text-teal-700 hover:text-teal-600 dark:text-teal-400">{s.author}</Link> })}
+            {t('by {author}', { author: <Link to={`/authors/${s.author_id}`} className="text-teal-700 underline underline-offset-2 hover:text-teal-600 dark:text-teal-400">{s.author}</Link> })}
             {' · '}
             <span className="tabular-nums">
               {s.chapters

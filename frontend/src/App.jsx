@@ -71,6 +71,7 @@ function useAttention() {
   useEvents(
     ['imported', 'import_failed', 'grab_failed', 'discovered', 'audit_alert'],
     () => { tickRef.current?.(); },
+    admin,
   );
 
   return attention;

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import { getJSON, patchJSON, postJSON, withBase } from '../api.js';
+import { getJSON, patchJSON, postJSON, imageSrc } from '../api.js';
 import { LANGUAGE_NAMES } from '../format.js';
 import { SearchingReleases } from './Searching.jsx';
 import { toast, toastError } from '../feedback.js';
@@ -32,7 +32,8 @@ const STATUS_LABELS = labels({
   downloaded: N('downloaded'),
   missing: N('missing'),
 });
-
+
+
 // One whole sentence per format, so a language can keep its own capitals.
 const NOTHING_FOR = {
   ebook: N('The indexers had nothing for this eBook right now.'),
@@ -160,7 +161,7 @@ export default function BookDrawer({ book, format = 'ebook', pathPrefix = '/eboo
       >
         <header className="sticky top-0 z-10 flex items-start gap-4 p-4 bg-white border-b border-zinc-200 dark:bg-zinc-900 dark:border-zinc-800">
           {book.cover_url ? (
-            <img src={withBase(book.cover_url)} alt="" className="w-16 h-24 object-cover rounded-xs shrink-0" />
+            <img src={imageSrc(book.cover_url)} alt="" className="w-16 h-24 object-cover rounded-xs shrink-0" />
           ) : (
             <div className="w-16 h-24 bg-zinc-200 dark:bg-zinc-800 rounded-xs shrink-0" />
           )}
@@ -390,7 +391,7 @@ function SeriesEditor({ book, onChange, readOnly = false }) {
         <span className="text-sm text-zinc-700 dark:text-zinc-300">
           {t('Series: {series}', {
             series: (
-              <Link to={`/series/${book.series_id}`} className="text-teal-700 hover:text-teal-600 dark:text-teal-400 dark:hover:text-teal-300">
+              <Link to={`/series/${book.series_id}`} className="text-teal-700 underline underline-offset-2 hover:text-teal-600 dark:text-teal-400 dark:hover:text-teal-300">
                 {book.series_name}
               </Link>
             ),

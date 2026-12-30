@@ -60,7 +60,8 @@ def torrent_info_hash(data: bytes) -> str:
     if is_pure_v2:
         return hashlib.sha256(info).hexdigest()[:40]
     # BitTorrent v1 names a torrent by the sha1 of its info part: an id the
-    # client and tracker share, not a protection.
+    # client and tracker share, not a protection. The torrent format itself.
+    # nosemgrep: python.lang.security.insecure-hash-algorithms.insecure-hash-algorithm-sha1
     return hashlib.sha1(info, usedforsecurity=False).hexdigest()
 
 

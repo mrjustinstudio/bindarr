@@ -2,7 +2,7 @@ import json
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -47,8 +47,8 @@ class SeriesUpdate(BaseModel):
     # clears the choice; services/library_folders.target_for).
     library_folder_id: int | None = None
 
-    name: str | None = None
-    monitored: bool | None = None
+    name: str | None = Field(default=None, max_length=255)
+    monitored: bool = Field(default=None)  # not sent = unchanged; null is refused (422)
 
 
 def _to_out(series: Series, book_count: int, size_bytes: int = 0) -> SeriesOut:

@@ -106,6 +106,8 @@ def _library_folders(conn: Connection) -> None:
         ))
     for table in ("authors", "series", "books"):
         if insp.has_table(table) and "library_folder_id" not in {c["name"] for c in inspect(conn).get_columns(table)}:
+            # Reviewed: the table name is one of the three fixed names above.
+            # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
             conn.execute(text(f"ALTER TABLE {table} ADD COLUMN library_folder_id INTEGER"))
     if not conn.execute(text("SELECT COUNT(*) FROM library_folders WHERE id = 1")).scalar():
         conn.execute(text("INSERT INTO library_folders (id, name, path, read_only) VALUES (1, 'Library', NULL, 0)"))
@@ -120,6 +122,8 @@ def _search_hold(conn: Connection) -> None:
     for table in ("books", "authors"):
         cols = {c["name"] for c in insp.get_columns(table)}
         if "search_hold" not in cols:
+            # Reviewed: the table name is one of the two fixed names above.
+            # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
             conn.execute(text(f"ALTER TABLE {table} ADD COLUMN search_hold VARCHAR(32)"))
     conn.execute(text("CREATE INDEX IF NOT EXISTS ix_books_search_hold ON books (search_hold)"))
 

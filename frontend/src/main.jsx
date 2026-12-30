@@ -2,7 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { RouterProvider } from 'react-router/dom';
 
-import { URL_BASE } from './api.js';
+import { URL_BASE, coverFallback } from './api.js';
 import { setLanguage, startingLanguage, useLanguage } from './i18n.js';
 import { router } from './router.jsx';
 import './index.css';
@@ -23,6 +23,7 @@ if (URL_BASE && path !== URL_BASE && !path.startsWith(`${URL_BASE}/`)) {
 } else {
   // The last language used on this device, else the browser's; the account's
   // own choice replaces it once /auth/status says who is signed in.
+  coverFallback();
   setLanguage(startingLanguage(), { remember: false }).finally(() => {
     ReactDOM.createRoot(document.getElementById('root')).render(
       <React.StrictMode>

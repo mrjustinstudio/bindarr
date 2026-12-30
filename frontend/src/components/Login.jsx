@@ -42,7 +42,7 @@ export default function Login({ onLoggedIn, setup = false }) {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-zinc-50 dark:bg-zinc-950 px-4">
+    <main className="min-h-screen flex items-center justify-center bg-zinc-50 dark:bg-zinc-950 px-4">
       <form
         onSubmit={submit}
         className="w-full max-w-sm rounded-lg border border-zinc-200 bg-white shadow-lg dark:border-zinc-800 dark:bg-zinc-900 p-6 space-y-4"
@@ -120,6 +120,6 @@ export default function Login({ onLoggedIn, setup = false }) {
         </p>
         )}
       </form>
-    </div>
+    </main>
   );
 }

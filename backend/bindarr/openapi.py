@@ -249,6 +249,14 @@ PUBLIC: dict[tuple[str, str], tuple[str, str]] = {
         "One series by its id from `GET /api/search/series`, with its books in order and the "
         "library's copy of each.",
     ),
+    ("GET", "/api/covers"): (
+        "A cover, through Bindarr",
+        "The picture at `url` (a book's `cover_url`), fetched by Bindarr so the viewer's browser "
+        "never visits the metadata site. Only http and https on their usual ports, only from the "
+        "public internet (every redirect checked too, at most 3), only JPEG, PNG, WebP, GIF or AVIF "
+        "judged by its bytes, at most 10 MB. 400 when Bindarr won't fetch the address, 502 when no "
+        "picture came; both say only \"No picture.\"",
+    ),
     ("GET", "/api/books/{book_id}"): (
         "Get a book",
         "One book with every format it wants and has.",

@@ -54,7 +54,7 @@ export function SettingsIndex() {
     <div className="space-y-3">
     <p className="text-sm text-zinc-500 dark:text-zinc-400">
       {t('New here? The {checklist} walks through each connection.', {
-        checklist: <Link to="/setup" className="text-teal-700 hover:underline dark:text-teal-400">{t('setup checklist')}</Link>,
+        checklist: <Link to="/setup" className="text-teal-700 underline underline-offset-2 dark:text-teal-400">{t('setup checklist')}</Link>,
       })}
     </p>
     <ul className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -2647,7 +2647,7 @@ function LibraryAuditCard() {
                   >
                     <Link
                       to={`/books/${row.book_id}`}
-                      className="text-teal-700 hover:underline dark:text-teal-400 truncate min-w-0"
+                      className="text-teal-700 underline underline-offset-2 dark:text-teal-400 truncate min-w-0"
                     >
                       {row.book_title || t('Book {id}', { id: row.book_id })}
                     </Link>
@@ -2694,7 +2694,7 @@ function LibraryAuditCard() {
                       >
                         <Link
                           to={`/books/${row.book_id}`}
-                          className="text-teal-700 hover:underline dark:text-teal-400 truncate min-w-0"
+                          className="text-teal-700 underline underline-offset-2 dark:text-teal-400 truncate min-w-0"
                         >
                           {row.book_title || t('Book {id}', { id: row.book_id })}
                         </Link>
@@ -2870,7 +2870,7 @@ function DatabaseCard() {
           </button>
           <Link
             to="/system/backup"
-            className="text-sm text-teal-700 hover:underline dark:text-teal-400"
+            className="text-sm text-teal-700 underline underline-offset-2 dark:text-teal-400"
           >
             {t('Backups and restore')}
           </Link>

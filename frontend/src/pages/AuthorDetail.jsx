@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
-import { getJSON, patchJSON, postJSON, withBase } from '../api.js';
+import { getJSON, patchJSON, postJSON, imageSrc } from '../api.js';
 import { formatBytes } from '../format.js';
 import BookCard from '../components/BookCard.jsx';
 import BookDrawer from '../components/BookDrawer.jsx';
@@ -613,7 +613,7 @@ function CoverCollage({ covers }) {
           <div
             key={i}
             className="flex-1 bg-cover bg-center opacity-80"
-            style={{ backgroundImage: `url(${withBase(url)})` }}
+            style={{ backgroundImage: `url(${imageSrc(url)})` }}
           />
         ))}
       </div>

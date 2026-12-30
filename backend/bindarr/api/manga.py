@@ -59,9 +59,9 @@ class MangaUpdate(BaseModel):
     # Several library folders: where this one's new files go (None or 0
     # clears the choice; services/library_folders.target_for).
     library_folder_id: int | None = None
-    monitored: bool | None = None
+    monitored: bool = Field(default=None)  # not sent = unchanged; null is refused (422)
     monitor_new: str | None = Field(default=None, pattern="^(all|none)$")
-    include_chapters: bool | None = None
+    include_chapters: bool = Field(default=None)  # not sent = unchanged; null is refused (422)
 
 
 class VolumesIn(BaseModel):

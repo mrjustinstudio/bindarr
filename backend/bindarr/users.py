@@ -46,7 +46,7 @@ MAX_NAME = 64
 USER_READ_PREFIXES = (
     "/api/auth/",
     "/api/ebooks", "/api/audiobooks", "/api/comics", "/api/magazines", "/api/manga",
-    "/api/books", "/api/authors", "/api/series",
+    "/api/books", "/api/authors", "/api/series", "/api/covers",
     "/api/wanted", "/api/calendar", "/api/history",
     "/api/system/status", "/api/system/stats",
     "/api/library-folders",

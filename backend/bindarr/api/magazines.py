@@ -59,7 +59,7 @@ class TitleUpdate(BaseModel):
     library_folder_id: int | None = None
 
     name: str | None = Field(default=None, min_length=1, max_length=255)
-    monitored: bool | None = None
+    monitored: bool = Field(default=None)  # not sent = unchanged; null is refused (422)
     monitor_new: str | None = Field(default=None, pattern="^(all|none)$")
     cover_url: str | None = Field(default=None, max_length=1024)
 

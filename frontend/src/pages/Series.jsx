@@ -263,7 +263,7 @@ export default function Series() {
         ) : authors.length === 0 ? (
           <p className="text-sm text-zinc-500 dark:text-zinc-400">
             {t('Add at least one book first: a series needs an author.')}{' '}
-            <Link to="/ebooks" className="text-teal-700 hover:text-teal-600 dark:text-teal-400 dark:hover:text-teal-300">{t('Add a book')}</Link>
+            <Link to="/ebooks" className="text-teal-700 underline underline-offset-2 hover:text-teal-600 dark:text-teal-400 dark:hover:text-teal-300">{t('Add a book')}</Link>
           </p>
         ) : (
           <form onSubmit={create} className="flex flex-wrap gap-2 items-stretch">

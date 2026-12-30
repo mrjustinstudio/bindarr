@@ -1,5 +1,5 @@
 import { Link } from 'react-router';
-import { withBase } from '../api.js';
+import { imageSrc } from '../api.js';
 import { useIsAdmin } from '../me.js';
 import { Bookmark, Check, LoaderCircle, Search, Square } from 'lucide-react';
 import { N, labels, t } from '../i18n.js';
@@ -100,7 +100,7 @@ export default function BookCard({
         </button>
       )}
       {book.cover_url ? (
-        <img src={withBase(book.cover_url)} alt="" className="w-full aspect-[2/3] object-cover" />
+        <img src={imageSrc(book.cover_url)} alt="" className="w-full aspect-[2/3] object-cover" />
       ) : (
         <div className="w-full aspect-[2/3] bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center text-zinc-600 dark:text-zinc-400 text-xs">
           {t('No cover')}

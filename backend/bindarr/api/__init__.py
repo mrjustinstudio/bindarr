@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 
 from . import (
+    covers,
     audiobooks,
     authors,
     blocklist,
@@ -39,6 +40,7 @@ router.include_router(users.router, tags=["users"])
 router.include_router(logs.router, tags=["logs"])
 router.include_router(authors.router, prefix="/authors", tags=["authors"])
 router.include_router(books.router, prefix="/books", tags=["books"])
+router.include_router(covers.router, tags=["books"])
 router.include_router(series.router, prefix="/series", tags=["series"])
 router.include_router(ebooks.router, prefix="/ebooks", tags=["ebooks"])
 router.include_router(audiobooks.router, prefix="/audiobooks", tags=["audiobooks"])

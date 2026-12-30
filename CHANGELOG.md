@@ -60,6 +60,22 @@ changes it, and everything you set up keeps working. Two things to know:
   `metadata_keys_refused` in `GET /api/settings`).
 
 ### Security
+- Covers from the metadata sites now come through Bindarr (`GET /api/covers?url=`), so pages
+  load pictures only from Bindarr itself (`img-src 'self' data: blob:`, no longer any https or
+  http site) and Google Books and the others no longer see who looks at which book. Bindarr
+  fetches only http(s) addresses on the usual ports with no name or password in them, only from
+  public addresses (never the home network, this machine or the NAS: the name is looked up once
+  and the connection goes to that checked address, and every redirect is checked the same way,
+  at most 3), with no cookies or keys sent along, only pictures judged by their bytes (JPEG, PNG,
+  WebP, GIF or AVIF, never SVG) of at most 10 MB, a few at a time and within 15 seconds, and
+  keeps them in memory (64 MB at most) for six hours. A cover it can't get shows the plain
+  placeholder, and the answer only says "No picture." Request apps that read `cover_url` are
+  unchanged.
+- Editing a book, author, series, manga or magazine title no longer answers a server error for
+  odd input: a null for a yes/no or the status is refused (422) instead of reaching the
+  database, titles and names are limited (500 characters for a book, 255 for a name), and text
+  with a broken character (half of an emoji pair on its own, which the database can't store)
+  is refused with "The text has a broken character in it. Nothing was saved." on every route.
 - The 1 MB request limit from 0.7.1 also covers the uploads that are new since: a database to
   move over from (Readarr and the other four) keeps its own 2 GB limit, and its own words
   answer first.
@@ -239,6 +255,12 @@ changes it, and everything you set up keeps working. Two things to know:
   backed up before an upgrade changes it; a failed step leaves it as it was.
 
 ### Changed
+- The sign-in page opens no live-updates connection until someone has signed in (the server
+  only refused it and the browser logged an error), and is the page's main part for screen
+  readers.
+- Links inside text are underlined, not only coloured (the setup checklist, Status, Series,
+  Dashboard, Calendar and others), and every drop-down has a name a screen reader reads (History's
+  period and indexer, Manual import's format).
 - A beta shows its version as its tag does (`0.8.0-beta.1`, not pip's `0.8.0b1`), in the
   sidebar, the API and System > Updates, and is offered the full release of the same version
   (0.8.0) when it's out.

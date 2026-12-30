@@ -6,9 +6,36 @@ means open, as it did before sign-in became the default. Tests of the
 first-run flow set it back to "forms" (test_security.py).
 """
 
+import shutil
+from pathlib import Path
+
 import pytest
 
-from bindarr import security
+# The tests of the served pages (test_url_base.py and others) need the built
+# website, which bindarr.main mounts when it's imported. A machine that hasn't
+# run `npm run build` (the checks' test job) gets a small stand-in for this
+# run, made before bindarr.main is imported and removed after; a real build is
+# never touched.
+_STATIC = Path(__file__).resolve().parents[1] / "bindarr" / "static"
+_STAND_IN = not (_STATIC / "index.html").is_file()
+if _STAND_IN:
+    _STATIC.mkdir(parents=True, exist_ok=True)
+    (_STATIC / "index.html").write_text(
+        '<!doctype html><html lang="en"><head><meta charset="utf-8" /><title>Bindarr</title>'
+        '</head><body><div id="root"></div></body></html>\n',
+        encoding="utf-8",
+    )
+    (_STATIC / "favicon.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>\n', encoding="utf-8"
+    )
+    (_STATIC / "manifest.webmanifest").write_text('{"name": "Bindarr"}\n', encoding="utf-8")
+
+from bindarr import security  # noqa: E402
+
+
+def pytest_sessionfinish(session, exitstatus):
+    if _STAND_IN:
+        shutil.rmtree(_STATIC, ignore_errors=True)
 
 
 @pytest.fixture(autouse=True)

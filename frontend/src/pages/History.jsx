@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { getJSON, postJSON, withBase } from '../api.js';
+import { getJSON, postJSON, imageSrc } from '../api.js';
 import { confirmAction, toast, toastError } from '../feedback.js';
 import { usePageTitle } from '../usePageTitle.js';
 import { Empty, ErrorCard, Loading } from '../components/states.jsx';
@@ -318,6 +318,7 @@ export default function History() {
           <select
             value={sinceWindow}
             onChange={(e) => setSinceWindow(e.target.value)}
+            aria-label={t('Period')}
             className="px-2 py-1 rounded-sm bg-white border border-zinc-300 text-sm text-zinc-900 focus:outline-hidden focus:border-teal-600 dark:bg-zinc-950 dark:border-zinc-700 dark:text-zinc-100 dark:focus:border-teal-400"
           >
             {SINCE_OPTIONS.map((opt) => (
@@ -444,6 +445,7 @@ function IndexerFilter({ value, onChange, indexers }) {
       value={value}
       onChange={(e) => onChange(e.target.value)}
       title={t('Filter by indexer')}
+      aria-label={t('Filter by indexer')}
       className="px-2 py-1 rounded-sm bg-white border border-zinc-300 text-sm text-zinc-900 focus:outline-hidden focus:border-teal-600 dark:bg-zinc-950 dark:border-zinc-700 dark:text-zinc-100 dark:focus:border-teal-400"
     >
       <option value="">{t('All indexers')}</option>
@@ -556,7 +558,7 @@ function summarizeBulk({ kind, result }) {
 }
 
 function Cover({ url }) {
-  if (url) return <img src={withBase(url)} alt="" className="w-8 h-12 object-cover rounded-xs shrink-0" />;
+  if (url) return <img src={imageSrc(url)} alt="" className="w-8 h-12 object-cover rounded-xs shrink-0" />;
   return <div className="w-8 h-12 bg-zinc-100 dark:bg-zinc-800 rounded-xs shrink-0" />;
 }
 

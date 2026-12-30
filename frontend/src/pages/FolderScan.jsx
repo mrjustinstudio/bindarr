@@ -282,7 +282,7 @@ export default function FolderScan() {
                   </td>
                   <td className="p-2 align-top">
                     {it.book ? (
-                      <Link to={`/books/${it.book.id}`} className="text-teal-700 hover:underline dark:text-teal-300">
+                      <Link to={`/books/${it.book.id}`} className="text-teal-700 underline underline-offset-2 dark:text-teal-300">
                         {it.book.title}
                         {it.book.author && <span className="block text-xs text-zinc-500 dark:text-zinc-400">{it.book.author}</span>}
                       </Link>

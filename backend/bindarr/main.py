@@ -17,6 +17,7 @@ from . import __version__, urlbase, words
 from .api import router as api_router
 from .config import settings
 from .db import init_db
+from .textcheck import BrokenTextMiddleware
 from .security import (
     ApiKeyMiddleware,
     SecurityHeadersMiddleware,
@@ -200,6 +201,8 @@ if settings.dev_mode:
         expose_headers=[],
     )
 app.add_middleware(AssetGZip)
+# Inside the sign-in check: a signed-out request gets 401 before its text is read.
+app.add_middleware(BrokenTextMiddleware)
 app.add_middleware(ApiKeyMiddleware)
 # Outside the sign-in check, so its refusals come in the page's language too.
 app.add_middleware(words.RequestLanguage)

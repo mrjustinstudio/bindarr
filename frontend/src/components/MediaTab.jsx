@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { del, getJSON, getPage, patchJSON, postJSON, withBase } from '../api.js';
+import { del, getJSON, getPage, patchJSON, postJSON, imageSrc } from '../api.js';
 import BookCard from './BookCard.jsx';
 import BookDrawer from './BookDrawer.jsx';
 import { GreyRows, SearchingFor, Working } from './Searching.jsx';
@@ -373,7 +373,7 @@ export default function MediaTab({ format, pathPrefix, addLabel, pairedFlagKey, 
                   className="flex gap-3 w-full px-3 py-2 text-left disabled:opacity-50 hover:bg-zinc-100 dark:hover:bg-zinc-800"
                 >
                   {r.cover_url ? (
-                    <img src={withBase(r.cover_url)} alt="" className="w-10 h-14 object-cover rounded-xs" />
+                    <img src={imageSrc(r.cover_url)} alt="" className="w-10 h-14 object-cover rounded-xs" />
                   ) : (
                     <div className="w-10 h-14 bg-zinc-200 dark:bg-zinc-800 rounded-xs" />
                   )}
@@ -517,7 +517,7 @@ function BookOverview({ books, format, onClick, onToggleMonitor, onRemove }) {
             onClick={() => onClick(b)}
           >
             {b.cover_url ? (
-              <img src={withBase(b.cover_url)} alt="" loading="lazy" className="w-16 h-24 object-cover rounded-xs shrink-0" />
+              <img src={imageSrc(b.cover_url)} alt="" loading="lazy" className="w-16 h-24 object-cover rounded-xs shrink-0" />
             ) : (
               <div className="w-16 h-24 bg-zinc-200 dark:bg-zinc-800 rounded-xs shrink-0" />
             )}
@@ -610,7 +610,7 @@ function BookTable({ books, format, sortKey, sortDir, onSort, onClick, onToggleM
                 <td className="px-3 py-2">
                   <div className="flex items-center gap-2 min-w-0">
                     {b.cover_url ? (
-                      <img src={withBase(b.cover_url)} alt="" className="w-7 h-10 object-cover rounded-xs shrink-0" />
+                      <img src={imageSrc(b.cover_url)} alt="" className="w-7 h-10 object-cover rounded-xs shrink-0" />
                     ) : (
                       <div className="w-7 h-10 bg-zinc-200 dark:bg-zinc-800 rounded-xs shrink-0" />
                     )}

@@ -473,8 +473,8 @@ def csp(request: Request, ancestors: str) -> str:
         # Styles: Bindarr's own file. React's style={} goes through the DOM,
         # which CSP allows; there is no <style> block or style="" in the pages.
         "style-src 'self'",
-        # Covers come from the metadata providers' own servers.
-        "img-src 'self' data: blob: https: http:",
+        # Covers from the metadata sites come through Bindarr (/api/covers).
+        "img-src 'self' data: blob:",
         "font-src 'self' data:",
         "connect-src 'self'" + sockets,
         "media-src 'self'",

@@ -157,6 +157,9 @@ def main(argv: list[str] | None = None) -> None:
     os.setgid(gid)
     os.setuid(uid)
     _warn_if_library_not_writable(data, uid, gid)
+    # Reviewed: the container's own command (the Dockerfile's CMD, or one given to docker run
+    # by whoever runs the container), run without a shell. Nothing from the website reaches it.
+    # nosemgrep: python.lang.security.audit.dangerous-os-exec-tainted-env-args.dangerous-os-exec-tainted-env-args
     os.execvp(command[0], command)  # noqa: S606 (the container's own command, no shell)
 
 

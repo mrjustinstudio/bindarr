@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { del, getJSON, postJSON, withBase } from '../api.js';
+import { del, getJSON, postJSON, imageSrc } from '../api.js';
 import { confirmAction, toast, toastError } from '../feedback.js';
 import { timeAgo } from '../format.js';
 import { Empty, ErrorCard, Loading } from '../components/states.jsx';
@@ -366,7 +366,7 @@ function ActiveRow({ grab, client }) {
                   href={client.url}
                   target="_blank"
                   rel="noreferrer noopener"
-                  className="text-teal-700 hover:underline dark:text-teal-400"
+                  className="text-teal-700 underline underline-offset-2 dark:text-teal-400"
                   title={t('Open the {client} Web UI', { client: client.label })}
                 >
                   {t('Open in {client} ↗', { client: client.label })}
@@ -813,7 +813,7 @@ function ageBadge(iso) {
 
 function Cover({ url, small }) {
   const cls = small ? 'w-8 h-12' : 'w-12 h-16';
-  if (url) return <img src={withBase(url)} alt="" className={`${cls} object-cover rounded-xs shrink-0`} />;
+  if (url) return <img src={imageSrc(url)} alt="" className={`${cls} object-cover rounded-xs shrink-0`} />;
   return <div className={`${cls} bg-zinc-100 dark:bg-zinc-800 rounded-xs shrink-0`} />;
 }
 

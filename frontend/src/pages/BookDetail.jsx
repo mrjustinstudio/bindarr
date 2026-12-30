@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { del, getJSON, patchJSON, postForm, postJSON, withBase } from '../api.js';
+import { del, getJSON, patchJSON, postForm, postJSON, imageSrc } from '../api.js';
 import { LANGUAGE_NAMES, formatBytes } from '../format.js';
 import { usePageTitle } from '../usePageTitle.js';
 import RecentActivity from '../components/RecentActivity.jsx';
@@ -227,7 +227,7 @@ export default function BookDetail() {
           <div className="shrink-0 space-y-2">
             {book.cover_url ? (
               <img
-                src={withBase(book.cover_url)}
+                src={imageSrc(book.cover_url)}
                 alt=""
                 className="w-40 md:w-48 aspect-[2/3] object-cover rounded-md shadow-sm"
               />
@@ -1577,7 +1577,7 @@ function SeriesEditor({ book, onChange }) {
       <div className="flex items-center gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
         <span className="text-sm text-zinc-700 dark:text-zinc-300">
           {t('Series:')}{' '}
-          <Link to={`/series/${book.series_id}`} className="text-teal-700 hover:text-teal-600 dark:text-teal-400 dark:hover:text-teal-300">
+          <Link to={`/series/${book.series_id}`} className="text-teal-700 underline underline-offset-2 hover:text-teal-600 dark:text-teal-400 dark:hover:text-teal-300">
             {book.series_name}
           </Link>
           {book.series_position != null && (

@@ -1,0 +1,9 @@
+# gitleaks findings that were checked by hand (2026-12-30, quality.yml on the public aed5770).
+# All three are made-up values in backend/tests/test_logs.py that only test the log's
+# hiding of keys (0123456789abcdef, abcdef123456, abcdef0123456789). They are in the public
+# history, so each is listed by its exact fingerprint (commit:file:rule:line). The tests now
+# use plainly fake words instead. The test folders are not left out: anything new there is
+# still checked.
+500359eae450dbe042120f762e61f24cab3e1eca:backend/tests/test_logs.py:generic-api-key:22
+500359eae450dbe042120f762e61f24cab3e1eca:backend/tests/test_logs.py:generic-api-key:87
+500359eae450dbe042120f762e61f24cab3e1eca:backend/tests/test_logs.py:generic-api-key:173

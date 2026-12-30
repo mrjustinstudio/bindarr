@@ -413,14 +413,14 @@ export function StatusTab() {
               <span className="text-zinc-800 dark:text-zinc-200">{c.label}</span>
               {!c.ok && c.detail && <span className="text-zinc-600 dark:text-zinc-400">{c.detail}</span>}
               {!c.ok && c.link && (
-                <Link to={c.link} className="text-teal-700 hover:underline dark:text-teal-400">{t('Open Settings > Metadata')}</Link>
+                <Link to={c.link} className="text-teal-700 underline underline-offset-2 dark:text-teal-400">{t('Open Settings > Metadata')}</Link>
               )}
             </li>
           ))}
         </ul>
         <p className="text-xs text-zinc-500 dark:text-zinc-400">
           {t('Connections to Prowlarr and your download client are checked on the {dashboard}. Uptime monitors can use {path}, which needs no sign-in and answers only ok or fail.', {
-            dashboard: <Link to="/dashboard" className="text-teal-700 hover:underline dark:text-teal-400">{t('dashboard')}</Link>,
+            dashboard: <Link to="/dashboard" className="text-teal-700 underline underline-offset-2 dark:text-teal-400">{t('dashboard')}</Link>,
             path: <span className="font-mono">/api/health</span>,
           })}
         </p>
@@ -438,7 +438,7 @@ export function StatusTab() {
           <dd className="text-zinc-800 dark:text-zinc-200">
             {data.backup.last ? `${when(data.backup.last.created_at)} (${timeAgo(data.backup.last.created_at)})` : t('None yet')}
             {' · '}
-            <Link to="/system/backup" className="text-teal-700 hover:underline dark:text-teal-400">{t('Backups')}</Link>
+            <Link to="/system/backup" className="text-teal-700 underline underline-offset-2 dark:text-teal-400">{t('Backups')}</Link>
           </dd>
         </dl>
       </Section>
@@ -455,7 +455,7 @@ export function StatusTab() {
             </li>
           ))}
         </ul>
-        <Link to="/system/tasks" className="text-sm text-teal-700 hover:underline dark:text-teal-400">
+        <Link to="/system/tasks" className="text-sm text-teal-700 underline underline-offset-2 dark:text-teal-400">
           {t('Change schedules')}
         </Link>
       </Section>

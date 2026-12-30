@@ -291,6 +291,7 @@ class UsenetBlackholeClient(_Blackhole):
         filename, nzb = await fetch_nzb(magnet_or_url)
         name = _nzb_name(magnet_or_url, filename)
         # A name for the job, not a protection: sha1 is fine here.
+        # nosemgrep: python.lang.security.insecure-hash-algorithms.insecure-hash-algorithm-sha1
         job_id = "nzb-" + hashlib.sha1(magnet_or_url.encode("utf-8"), usedforsecurity=False).hexdigest()[:16]
         f = self._write(f"{name}.nzb", nzb)
         # Usenet programs name the finished folder after the .nzb file.
@@ -305,4 +306,5 @@ def _nzb_name(url: str, filename: str) -> str:
         name = (q.get("file") or q.get("title") or [""])[0] or Path(urlparse(url).path).name
     name = re.sub(r"\.nzb$", "", unquote(name).strip(), flags=re.I)
     # A file name, not a protection: sha1 is fine here.
+    # nosemgrep: python.lang.security.insecure-hash-algorithms.insecure-hash-algorithm-sha1
     return _safe(name or hashlib.sha1(url.encode("utf-8"), usedforsecurity=False).hexdigest()[:16])

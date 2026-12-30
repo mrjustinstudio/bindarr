@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { getJSON, withBase } from '../api.js';
+import { getJSON, withBase, imageSrc } from '../api.js';
 import { usePageTitle } from '../usePageTitle.js';
 import BookDrawer from '../components/BookDrawer.jsx';
 import { toast, toastError } from '../feedback.js';
@@ -468,7 +468,7 @@ function SubscribeIcs({ monitoredOnly }) {
       <a
         href={url}
         download="bindarr-calendar.ics"
-        className="text-teal-700 hover:underline dark:text-teal-400"
+        className="text-teal-700 underline underline-offset-2 dark:text-teal-400"
         title={t('Download a one-shot snapshot of the feed')}
       >
         {t('Download .ics')}
@@ -521,7 +521,7 @@ function CalendarCard({ book, onClick }) {
       className="rounded-lg overflow-hidden bg-white border border-zinc-200 group cursor-pointer dark:bg-zinc-900 dark:border-zinc-800 hover:border-teal-500 dark:hover:border-teal-400 transition"
     >
       {book.cover_url ? (
-        <img src={withBase(book.cover_url)} alt="" className="w-full aspect-[2/3] object-cover" />
+        <img src={imageSrc(book.cover_url)} alt="" className="w-full aspect-[2/3] object-cover" />
       ) : (
         <div className="w-full aspect-[2/3] bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center text-zinc-600 dark:text-zinc-400 text-xs">
           {t('No cover')}

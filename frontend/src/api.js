@@ -17,6 +17,32 @@ export function withBase(url) {
   return URL_BASE + url;
 }
 
+// A picture for an <img>: a cover from a metadata site comes through Bindarr
+// (/api/covers), so the page only loads pictures from Bindarr itself (its
+// CSP says img-src 'self') and the sites never see who looks at what.
+export function imageSrc(url) {
+  if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
+    return `${URL_BASE}/api/covers?url=${encodeURIComponent(url)}`;
+  }
+  return withBase(url);
+}
+
+// A cover Bindarr couldn't fetch shows the plain placeholder instead of a
+// broken picture. One listener for every page (errors don't bubble, so it
+// listens on the way down).
+export const COVER_PLACEHOLDER = `${URL_BASE}/cover-placeholder.svg`;
+export function coverFallback(root = document) {
+  const onError = (e) => {
+    const img = e.target;
+    if (img instanceof HTMLImageElement && img.src.includes('/api/covers?') && !img.dataset.fallback) {
+      img.dataset.fallback = '1';
+      img.src = COVER_PLACEHOLDER;
+    }
+  };
+  root.addEventListener('error', onError, true);
+  return () => root.removeEventListener('error', onError, true);
+}
+
 const BASE = `${URL_BASE}/api`;
 
 // Read once at module load. The backend rewrites the meta tag on every

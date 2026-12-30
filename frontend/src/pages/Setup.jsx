@@ -89,7 +89,7 @@ export default function Setup() {
           </li>
         ))}
       </ol>
-      <Link to="/dashboard" className="inline-block text-sm text-teal-700 hover:underline dark:text-teal-400">
+      <Link to="/dashboard" className="inline-block text-sm text-teal-700 underline underline-offset-2 dark:text-teal-400">
         {t('Go to the dashboard')}
       </Link>
     </div>

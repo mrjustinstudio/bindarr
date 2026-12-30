@@ -105,7 +105,10 @@ def _add_missing_columns() -> None:
                     )
                     continue
                 type_str = column.type.compile(dialect=engine.dialect)
+                # Reviewed: the table, column and type come from Bindarr's own models, never
+                # from a request.
                 conn.execute(
+                    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
                     text(f"ALTER TABLE {table.name} ADD COLUMN {column.name} {type_str}")
                 )
                 log.info("schema: added %s.%s (%s)", table.name, column.name, type_str)

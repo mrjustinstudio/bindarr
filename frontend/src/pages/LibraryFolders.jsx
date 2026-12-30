@@ -162,7 +162,7 @@ function FolderRow({ folder, onChanged }) {
         <div className="flex shrink-0 flex-col items-end gap-2">
           <Link
             to={`/settings/folders/${folder.id}/scan`}
-            className="inline-flex items-center gap-1 text-sm text-teal-700 hover:underline dark:text-teal-300"
+            className="inline-flex items-center gap-1 text-sm text-teal-700 underline underline-offset-2 dark:text-teal-300"
           >
             <ScanSearch size={14} aria-hidden="true" /> {t('Scan')}
           </Link>

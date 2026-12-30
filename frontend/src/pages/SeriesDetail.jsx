@@ -216,7 +216,7 @@ export default function SeriesDetail() {
             <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
               {t('by {author}', {
                 author: (
-                  <Link to={`/authors/${series.author_id}`} className="text-teal-700 hover:text-teal-600 dark:text-teal-400 dark:hover:text-teal-300">
+                  <Link to={`/authors/${series.author_id}`} className="text-teal-700 underline underline-offset-2 hover:text-teal-600 dark:text-teal-400 dark:hover:text-teal-300">
                     {series.author}
                   </Link>
                 ),

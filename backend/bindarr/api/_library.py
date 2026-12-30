@@ -14,7 +14,7 @@ from typing import Literal
 
 import httpx
 from fastapi import HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from ..download import DownloadClientUnavailable, get_active_client
@@ -120,24 +120,24 @@ class CandidateIn(BaseModel):
 
 
 class BookUpdate(BaseModel):
-    title: str | None = None
-    monitored: bool | None = None
-    want_ebook: bool | None = None
-    want_audiobook: bool | None = None
-    want_comic: bool | None = None
-    want_magazine: bool | None = None
-    want_manga: bool | None = None
-    status: BookStatus | None = None
+    title: str | None = Field(default=None, max_length=500)
+    monitored: bool = Field(default=None)  # not sent = unchanged; null is refused (422)
+    want_ebook: bool = Field(default=None)  # not sent = unchanged; null is refused (422)
+    want_audiobook: bool = Field(default=None)  # not sent = unchanged; null is refused (422)
+    want_comic: bool = Field(default=None)  # not sent = unchanged; null is refused (422)
+    want_magazine: bool = Field(default=None)  # not sent = unchanged; null is refused (422)
+    want_manga: bool = Field(default=None)  # not sent = unchanged; null is refused (422)
+    status: BookStatus = Field(default=None)  # not sent = unchanged; null is refused (422)
     # Manually-overridden cover URL. Pass empty string to clear (the
     # rescan loop will then refill from the provider on the next pass).
-    cover_url: str | None = None
+    cover_url: str | None = Field(default=None, max_length=2048)
     # Manually-overridden description blurb. Same clear-via-empty-string
     # semantic as cover_url.
-    description: str | None = None
+    description: str | None = Field(default=None, max_length=50_000)
     # Series association: pass series_name to find-or-create a Series for the
     # book's author and link it. Pass clear_series=True to remove the link.
     # series_position can be set independently of the linkage.
-    series_name: str | None = None
+    series_name: str | None = Field(default=None, max_length=255)
     series_position: float | None = None
     clear_series: bool = False
     # Field-lock control. Pass a list of field names to set the

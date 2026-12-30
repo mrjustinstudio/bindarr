@@ -749,6 +749,8 @@ def upload_dir() -> Path:
     d = settings.data_dir / "tmp" / "moving-over"
     d.mkdir(parents=True, exist_ok=True)
     try:
+        # Reviewed: 0o700 is narrower than the rule's own 0o644 (only Bindarr's user).
+        # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions
         os.chmod(d, 0o700)
     except OSError:
         pass

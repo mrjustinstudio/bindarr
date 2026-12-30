@@ -144,7 +144,7 @@ export default function Dashboard() {
           </h2>
           <Link
             to="/breakdowns"
-            className="text-xs text-teal-700 hover:text-teal-600 dark:text-teal-400 dark:hover:text-teal-300"
+            className="text-xs text-teal-700 underline underline-offset-2 hover:text-teal-600 dark:text-teal-400 dark:hover:text-teal-300"
           >
             {t('See breakdowns →')}
           </Link>
@@ -199,7 +199,7 @@ export default function Dashboard() {
         </div>
         {stats.grabs.failed > 0 && (
           <p className="mt-3 text-xs">
-            <Link to="/activity" className="text-red-600 dark:text-red-400 hover:underline">
+            <Link to="/activity" className="text-red-600 dark:text-red-400 underline underline-offset-2">
               {tp(stats.grabs.failed, '{n} failed grab needs attention →', '{n} failed grabs need attention →')}
             </Link>
           </p>
@@ -390,7 +390,7 @@ function HealthRow({ label, name, probe, title, plain, to = '/settings' }) {
         {!probe.ok && (
           <Link
             to={to}
-            className="text-xs text-teal-700 hover:text-teal-600 dark:text-teal-400 dark:hover:text-teal-300"
+            className="text-xs text-teal-700 underline underline-offset-2 hover:text-teal-600 dark:text-teal-400 dark:hover:text-teal-300"
           >
             {probe.paused ? t('See →') : probe.configured ? t('Fix →') : t('Set up →')}
           </Link>

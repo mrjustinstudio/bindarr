@@ -309,6 +309,13 @@ Status link its release notes. Test versions (tags like `1.0.0-beta.1`) are neve
 release of its own version when it's out.
 Turn it off on System → Status. Offline, it stays quiet.
 
+### Covers
+
+Covers from Google Books, Open Library and the other metadata sites are fetched by Bindarr and
+shown from Bindarr, so your browser never visits those sites and they don't see which books you
+look at. Bindarr fetches only pictures (up to 10 MB) and only from the public internet, never
+from your own network; a cover it can't get shows a plain placeholder.
+
 ## Help
 
 - **Questions and bugs:** [GitHub issues](https://github.com/mrjustinstudio/bindarr/issues).

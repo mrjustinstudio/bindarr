@@ -535,6 +535,74 @@
         ]
       }
     },
+    "/api/covers": {
+      "get": {
+        "tags": [
+          "books"
+        ],
+        "summary": "A cover, through Bindarr",
+        "description": "The picture at `url` (a book's `cover_url`), fetched by Bindarr so the viewer's browser never visits the metadata site. Only http and https on their usual ports, only from the public internet (every redirect checked too, at most 3), only JPEG, PNG, WebP, GIF or AVIF judged by its bytes, at most 10 MB. 400 when Bindarr won't fetch the address, 502 when no picture came; both say only \"No picture.\"",
+        "operationId": "get_cover_api_covers_get",
+        "parameters": [
+          {
+            "name": "url",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 2048,
+              "title": "Url"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "image/jpeg": {},
+              "image/png": {},
+              "image/webp": {},
+              "image/gif": {},
+              "image/avif": {}
+            }
+          },
+          "400": {
+            "description": "Bindarr doesn't fetch that address."
+          },
+          "502": {
+            "description": "No picture came from that address."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
     "/api/series": {
       "get": {
         "tags": [
@@ -7612,7 +7680,8 @@
           "title": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 500
               },
               {
                 "type": "null"
@@ -7621,85 +7690,37 @@
             "title": "Title"
           },
           "monitored": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "boolean",
             "title": "Monitored"
           },
           "want_ebook": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "boolean",
             "title": "Want Ebook"
           },
           "want_audiobook": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "boolean",
             "title": "Want Audiobook"
           },
           "want_comic": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "boolean",
             "title": "Want Comic"
           },
           "want_magazine": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "boolean",
             "title": "Want Magazine"
           },
           "want_manga": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "boolean",
             "title": "Want Manga"
           },
           "status": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/BookStatus"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/BookStatus"
           },
           "cover_url": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 2048
               },
               {
                 "type": "null"
@@ -7710,7 +7731,8 @@
           "description": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 50000
               },
               {
                 "type": "null"
@@ -7721,7 +7743,8 @@
           "series_name": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 255
               },
               {
                 "type": "null"
@@ -8954,14 +8977,7 @@
             "title": "Library Folder Id"
           },
           "monitored": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "boolean",
             "title": "Monitored"
           },
           "monitor_new": {
@@ -8977,14 +8993,7 @@
             "title": "Monitor New"
           },
           "include_chapters": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "boolean",
             "title": "Include Chapters"
           }
         },
@@ -9601,14 +9610,7 @@
             "title": "Name"
           },
           "monitored": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "boolean",
             "title": "Monitored"
           },
           "monitor_new": {

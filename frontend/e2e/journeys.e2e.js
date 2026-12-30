@@ -5,7 +5,9 @@ import { expect, test } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
 const USER = 'e2e-admin';
-const PASS = `e2e-${Math.random().toString(36).slice(2)}-${Date.now()}`;
+// Made once in playwright.config.js, the same in every worker.
+const PASS = process.env.E2E_PASS;
+if (!PASS) throw new Error('E2E_PASS is not set: run the journeys with e2e/playwright.config.js');
 const PAGES = ['/', '/ebooks', '/audiobooks', '/comics', '/manga', '/magazines', '/authors', '/series',
   '/wanted', '/calendar', '/activity', '/history', '/settings', '/settings/folders', '/settings/users',
   '/system/status', '/system/events', '/account'];

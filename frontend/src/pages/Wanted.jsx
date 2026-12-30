@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { getJSON, getPage, postJSON, withBase } from '../api.js';
+import { getJSON, getPage, postJSON, imageSrc } from '../api.js';
 import { usePageTitle } from '../usePageTitle.js';
 import BookCard from '../components/BookCard.jsx';
 import BookDrawer from '../components/BookDrawer.jsx';
@@ -659,7 +659,7 @@ function StaleWantedRow({ book, busy, onSearch, onUnmonitor, readOnly = false })
   return (
     <div className="flex items-center gap-3 rounded-md bg-white px-3 py-2 dark:bg-zinc-900">
       {book.cover_url ? (
-        <img src={withBase(book.cover_url)} alt="" className="w-8 h-12 object-cover rounded-xs shrink-0" />
+        <img src={imageSrc(book.cover_url)} alt="" className="w-8 h-12 object-cover rounded-xs shrink-0" />
       ) : (
         <div className="w-8 h-12 bg-zinc-100 dark:bg-zinc-800 rounded-xs shrink-0" />
       )}

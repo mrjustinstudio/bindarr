@@ -2,7 +2,15 @@
 // .github/workflows/quality.yml. Playwright and axe are installed in that
 // job only (npm install --no-save), never in the app. Files end in .e2e.js
 // so vitest leaves them alone.
+import { randomBytes } from 'node:crypto';
 import { defineConfig } from '@playwright/test';
+
+// The made-up account's password, made once here in the runner. Playwright
+// starts a new worker after a failed test and that worker loads the journeys
+// again; a password made there would differ from the one the account was
+// made with, and every later journey would fail at sign-in. Workers inherit
+// the runner's environment, so they all see this one.
+process.env.E2E_PASS ||= `e2e-${randomBytes(12).toString('hex')}`;
 
 export default defineConfig({
   testDir: '.',

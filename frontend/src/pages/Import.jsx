@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { postJSON, withBase } from '../api.js';
+import { postJSON, imageSrc } from '../api.js';
 import { errorText, toast, toastError } from '../feedback.js';
 import { Empty, ErrorCard, Loading, SearchIcon } from '../components/states.jsx';
 import { useSearch } from '../useSearch.js';
@@ -324,6 +324,7 @@ function CandidateRow({ candidate, state, onUpdate, onImport }) {
         <select
           value={state?.format ?? candidate.format}
           onChange={(e) => onUpdate({ format: e.target.value })}
+          aria-label={t('Format')}
           disabled={status === 'running' || status === 'done'}
           className="text-xs px-2 py-1 rounded-sm border border-zinc-300 bg-white text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
         >
@@ -440,7 +441,7 @@ function BookSearch({ initialQuery, format, selected, disabled, onSelect }) {
               className="flex gap-3 w-full px-3 py-2 text-left hover:bg-zinc-100 dark:hover:bg-zinc-800"
             >
               {r.cover_url ? (
-                <img src={withBase(r.cover_url)} alt="" className="w-8 h-12 object-cover rounded-xs" />
+                <img src={imageSrc(r.cover_url)} alt="" className="w-8 h-12 object-cover rounded-xs" />
               ) : (
                 <div className="w-8 h-12 bg-zinc-200 dark:bg-zinc-800 rounded-xs" />
               )}

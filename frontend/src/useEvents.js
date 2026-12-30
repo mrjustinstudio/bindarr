@@ -11,6 +11,10 @@ import { withBase } from './api.js';
 // Or:
 //   useEvents('*', (e) => { … });
 //
+// Pass enabled=false to stay off (no socket at all): the signed-out page
+// opens none, since the server would only refuse it and the browser log
+// the refusal as an error.
+//
 // Polling endpoints we replace with this stay in place as a fallback;
 // the real-time path is best-effort. If the WebSocket is closed or
 // unreachable, the page's existing setInterval refresh keeps working
@@ -20,7 +24,7 @@ import { withBase } from './api.js';
 const RECONNECT_BASE_MS = 1000;
 const RECONNECT_MAX_MS = 30_000;
 
-export function useEvents(types, handler) {
+export function useEvents(types, handler, enabled = true) {
   // Keep refs stable so the effect doesn't re-fire when the caller
   // passes a new arrow function each render.
   const handlerRef = useRef(handler);
@@ -29,6 +33,7 @@ export function useEvents(types, handler) {
   useEffect(() => { typesRef.current = types; }, [types]);
 
   useEffect(() => {
+    if (!enabled) return undefined;
     let socket = null;
     let reconnectAt = null;
     let backoff = RECONNECT_BASE_MS;
@@ -82,5 +87,5 @@ export function useEvents(types, handler) {
         socket.close();
       }
     };
-  }, []);
+  }, [enabled]);
 }

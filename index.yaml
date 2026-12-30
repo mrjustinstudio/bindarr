@@ -5,8 +5,39 @@ entries:
       artifacthub.io/license: GPL-3.0-or-later
       category: Media
     apiVersion: v2
+    appVersion: 0.7.1
+    created: "2026-12-30T16:23:52.976536996Z"
+    description: '*arr-style manager for ebooks, audiobooks, comics, and magazines.
+      A single Book row can want multiple formats simultaneously (e.g. ebook + audiobook).
+      Pairs with Prowlarr + qBittorrent. '
+    digest: 9abcfd1180a5e97098790437e973a7960e383653906f97b59cdc27d91690181d
+    home: https://github.com/mrjustinstudio/bindarr
+    icon: https://raw.githubusercontent.com/mrjustinstudio/bindarr/main/frontend/public/icon.svg
+    keywords:
+    - books
+    - ebooks
+    - audiobooks
+    - comics
+    - magazines
+    - arr
+    - media
+    - self-hosted
+    maintainers:
+    - name: The Bindarr maintainers
+      url: https://github.com/mrjustinstudio
+    name: bindarr
+    sources:
+    - https://github.com/mrjustinstudio/bindarr
+    type: application
+    urls:
+    - https://mrjustinstudio.github.io/bindarr/bindarr-0.7.1.tgz
+    version: 0.7.1
+  - annotations:
+      artifacthub.io/license: GPL-3.0-or-later
+      category: Media
+    apiVersion: v2
     appVersion: 0.7.0
-    created: "2026-12-27T20:53:54.355053597Z"
+    created: "2026-12-30T16:23:52.976242571Z"
     description: '*arr-style manager for ebooks, audiobooks, comics, and magazines.
       A single Book row can want multiple formats simultaneously (e.g. ebook + audiobook).
       Pairs with Prowlarr + qBittorrent. '
@@ -32,4 +63,4 @@ entries:
     urls:
     - https://mrjustinstudio.github.io/bindarr/bindarr-0.7.0.tgz
     version: 0.7.0
-generated: "2026-12-27T20:53:54.354403745Z"
+generated: "2026-12-30T16:23:52.97577289Z"

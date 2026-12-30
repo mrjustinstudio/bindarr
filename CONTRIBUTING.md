@@ -8,7 +8,7 @@ Thanks for helping. Bindarr is a small project, so a short note first saves ever
   and which download client and indexer setup you use.
 - **Ideas**: open an issue with the idea form before writing code, so we can agree it fits.
   [BACKLOG.md](BACKLOG.md) lists ideas already parked.
-- **Security problems**: email, don't open an issue. See [SECURITY.md](SECURITY.md).
+- **Security problems**: report them privately (the Security tab's **Report a vulnerability**, or email), don't open an issue. See [SECURITY.md](SECURITY.md).
 
 ## Working on the code
 

@@ -25,6 +25,7 @@ import subprocess
 from pathlib import Path
 
 from .base import Message, SettingField, setting
+from ..words import keep
 
 TIMEOUT_SECONDS = 30
 
@@ -39,8 +40,8 @@ class CustomScriptChannel:
     note = ("Runs the program with the event in bindarr_* environment variables "
             f"(no shell, {TIMEOUT_SECONDS} s limit, a non-zero exit counts as failed).")
     FIELDS = (
-        SettingField(key="custom_script_path", label="Program path", placeholder="/config/scripts/notify.sh",
-                     help="An absolute path to an executable file, as Bindarr sees it."),
+        SettingField(key="custom_script_path", label=keep("Program path"), placeholder="/config/scripts/notify.sh",
+                     help=keep("An absolute path to an executable file, as Bindarr sees it.")),
     )
 
     def __init__(self, path: str, timeout: float = TIMEOUT_SECONDS):

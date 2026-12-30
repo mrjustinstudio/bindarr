@@ -101,7 +101,7 @@ def get_active_client() -> DownloadClient:
     if name is None:
         raise DownloadClientUnavailable(
             "No download client is set up. Add one (qBittorrent, SABnzbd, ...) "
-            "in Settings, Connections."
+            "in Settings > Download clients."
         )
     return CLIENTS[name].from_config()
 

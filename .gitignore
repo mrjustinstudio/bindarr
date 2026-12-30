@@ -24,3 +24,7 @@ data/
 
 # Local settings for docker compose (see .env.example)
 .env
+
+# Quality workflow reports (scripts/ci, frontend/e2e)
+frontend/e2e/report/
+.lighthouseci/

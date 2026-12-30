@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { withBase } from './api.js';
 
 // Real-time event-stream hook. Connects to /api/ws/events; on each
 // matching event, calls the supplied handler. Auto-reconnects with
@@ -36,7 +37,7 @@ export function useEvents(types, handler) {
     function connect() {
       if (cancelled) return;
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const url = `${proto}//${window.location.host}/api/ws/events`;
+      const url = `${proto}//${window.location.host}${withBase('/api/ws/events')}`;
       try {
         socket = new WebSocket(url);
       } catch {

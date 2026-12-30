@@ -9,7 +9,8 @@ system's fonts).
 
 The UI's build (`frontend/package.json`, exact versions in `package-lock.json`) bundles React,
 React DOM, React Router and their helpers (scheduler, cookie-es, @remix-run/route-pattern), all
-MIT. The built stylesheet includes Tailwind CSS's base styles ("preflight", MIT). The tools that
+MIT. Its icons come from Lucide (`lucide-react` 1.96.0, ISC); each icon is imported on its own,
+so only the icons Bindarr uses are in the build. The built stylesheet includes Tailwind CSS's base styles ("preflight", MIT). The tools that
 only build and test it (Vite, the rest of Tailwind CSS, Vitest, ESLint and their dependencies)
 aren't part of what's shipped.
 

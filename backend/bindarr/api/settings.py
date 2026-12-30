@@ -1,15 +1,18 @@
-from fastapi import APIRouter
+import json
+
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from typing import Literal
 
-from .. import download, notifications, runtime_config
+from .. import download, notifications, runtime_config, urlbase
 from ..config import settings as static_settings
+from ..words import tr
 from ..indexers import prowlarr as _prowlarr
 from ..models import MediaFormat
 from ..organize.importer import DEFAULT_TEMPLATES
 from ..services.intervals import INTERVALS, all_intervals
-from ..services import download_care, kavita, search_backoff, seeding
+from ..services import download_care, kavita, key_health, path_mappings, search_backoff, seeding
 
 router = APIRouter()
 
@@ -43,6 +46,7 @@ WRITABLE_KEYS = {
     "prowlarr_api_key",
     "prowlarr_timeout_seconds",
     "prowlarr_indexer_ids",
+    "remote_path_mappings",
     "qbittorrent_url",
     "qbittorrent_username",
     "qbittorrent_password",
@@ -89,6 +93,7 @@ WRITABLE_KEYS = {
     # loop tail takes a snapshot every 24h and prunes to keep_count.
     "auto_backup_enabled",
     "auto_backup_keep_count",
+    "update_check_enabled",
     # Auto-retry: re-pick FAILED grabs older than N hours on the
     # next sweep. 0 disables. Operator-controlled; default 6h gives
     # a reasonable balance between speed and not hammering indexers
@@ -109,6 +114,7 @@ WRITABLE_KEYS = {
     # Discord embed can deep-link to the relevant book detail page.
     "log_level",
     "application_url",
+    "url_base",
     # Release-lookup TTL cache (operator-tunable, 0 disables). Keeps
     # /releases responsive on rapid format-tab switches without
     # hammering Prowlarr.
@@ -120,6 +126,7 @@ WRITABLE_KEYS = {
     "path_template_audiobook",
     "path_template_comic",
     "path_template_magazine",
+    "path_template_manga",
     # When on, the import pipeline writes cover.jpg + book.nfo next
     # to each imported edition for downstream scanners (Calibre,
     # Plex, etc.). Default off — operators opt in.
@@ -150,6 +157,13 @@ EXTRA_FIELDS = tuple(f for n in download.CLIENTS for f in download.fields_of(n))
     f for cls in notifications.CHANNEL_CLASSES for f in cls.FIELDS
 )
 EXTRA_KEYS = frozenset(f.key for f in EXTRA_FIELDS)
+
+
+def _saved_url_base() -> str:
+    try:
+        return urlbase.normalize(runtime_config.get_with_fallback("url_base"))
+    except ValueError:
+        return ""
 
 
 def _bool_setting(key: str, default: bool = True) -> bool:
@@ -184,6 +198,14 @@ class IntervalBoundsView(BaseModel):
     lists: dict
 
 
+class PathMapping(BaseModel):
+    """Remote path mapping: the download client's folder and Bindarr's
+    (services/path_mappings.py)."""
+
+    remote: str = Field(max_length=1000)
+    local: str = Field(max_length=1000)
+
+
 class SettingsView(BaseModel):
     # The newer download clients' settings ride along as extra fields: each
     # plain one under its key, each secret as `<key>_set` (download.fields_of).
@@ -192,11 +214,15 @@ class SettingsView(BaseModel):
     google_books_api_key_set: bool
     comicvine_api_key_set: bool
     hardcover_api_key_set: bool
+    # Sites refusing the saved key now: site -> since when (UTC). Admins only,
+    # like everything here; never the key (services/key_health.py).
+    metadata_keys_refused: dict[str, str | None] = {}
     prowlarr_url: str | None
     prowlarr_api_key_set: bool
     prowlarr_timeout_seconds: int = 60
     # Prowlarr indexer ids Bindarr searches; empty = all of them.
     prowlarr_indexer_ids: list[int] = []
+    remote_path_mappings: list[PathMapping] = []
     qbittorrent_url: str | None
     qbittorrent_username: str | None
     qbittorrent_password_set: bool
@@ -239,6 +265,7 @@ class SettingsView(BaseModel):
     notify_grab_failed_digest_enabled: bool
     auto_backup_enabled: bool
     auto_backup_keep_count: int
+    update_check_enabled: bool
     auto_retry_after_hours: int
     search_cache_ttl_seconds: int
     min_seeders: int
@@ -248,6 +275,7 @@ class SettingsView(BaseModel):
     path_template_audiobook: str
     path_template_comic: str
     path_template_magazine: str
+    path_template_manga: str = ""
     path_template_defaults: dict[str, str]
     emit_folder_metadata: bool
     library_languages: str
@@ -256,6 +284,8 @@ class SettingsView(BaseModel):
     bind_port: int  # read-only display
     log_level: str  # editable, but applies on next start
     application_url: str | None  # editable, free-form
+    url_base: str  # saved value ("" = root); applies after a restart
+    url_base_active: str  # what this process serves under
     # --- Download handling: search back-off, seeding rules, stalled downloads.
     search_backoff_max_hours: int
     seed_rules_enabled: bool
@@ -286,6 +316,7 @@ class SettingsUpdate(BaseModel):
     prowlarr_timeout_seconds: int | None = Field(default=None, ge=10, le=300)
     # An empty list clears the choice: search all indexers.
     prowlarr_indexer_ids: list[int] | None = None
+    remote_path_mappings: list[PathMapping] | None = None
     qbittorrent_url: str | None = None
     qbittorrent_username: str | None = None
     qbittorrent_password: str | None = None
@@ -325,6 +356,7 @@ class SettingsUpdate(BaseModel):
     notify_grab_failed_digest_enabled: bool | None = None
     auto_backup_enabled: bool | None = None
     auto_backup_keep_count: int | None = Field(default=None, ge=1, le=365)
+    update_check_enabled: bool | None = None
     auto_retry_after_hours: int | None = Field(default=None, ge=0, le=720)
     search_cache_ttl_seconds: int | None = Field(default=None, ge=0, le=86400)
     min_seeders: int | None = Field(default=None, ge=0, le=1000)
@@ -334,10 +366,12 @@ class SettingsUpdate(BaseModel):
     path_template_audiobook: str | None = None
     path_template_comic: str | None = None
     path_template_magazine: str | None = None
+    path_template_manga: str | None = None
     emit_folder_metadata: bool | None = None
     library_languages: str | None = Field(default=None, max_length=200)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] | None = None
     application_url: str | None = None
+    url_base: str | None = Field(default=None, max_length=200)
     # --- Download handling: search back-off, seeding rules, stalled downloads.
     search_backoff_max_hours: int | None = Field(default=None, ge=0, le=720)
     seed_rules_enabled: bool | None = None
@@ -354,6 +388,11 @@ class SettingsUpdate(BaseModel):
     audiobookshelf_api_key: str | None = None
     audiobookshelf_path_map: str | None = None
 
+
+    @field_validator("url_base")
+    @classmethod
+    def _url_base(cls, value: str | None) -> str | None:
+        return None if value is None else urlbase.normalize(value)
 
     @field_validator("download_client")
     @classmethod
@@ -382,13 +421,17 @@ def _view() -> SettingsView:
     snap = all_intervals()
     return SettingsView(
         **_client_settings(),
-        google_books_api_key_set=bool(runtime_config.get_with_fallback("google_books_api_key")),
-        comicvine_api_key_set=bool(runtime_config.get_with_fallback("comicvine_api_key")),
-        hardcover_api_key_set=bool(runtime_config.get_with_fallback("hardcover_api_key")),
+        google_books_api_key_set=bool(key_health.saved_key("google_books")),
+        comicvine_api_key_set=bool(key_health.saved_key("comicvine")),
+        hardcover_api_key_set=bool(key_health.saved_key("hardcover")),
+        metadata_keys_refused={
+            site: state["since"] for site in key_health.SITES if (state := key_health.refused(site))
+        },
         prowlarr_url=runtime_config.get_with_fallback("prowlarr_url"),
         prowlarr_api_key_set=bool(runtime_config.get_with_fallback("prowlarr_api_key")),
         prowlarr_timeout_seconds=int(_prowlarr.configured_timeout()),
         prowlarr_indexer_ids=_prowlarr.configured_indexer_ids(),
+        remote_path_mappings=[PathMapping(**m) for m in path_mappings.load()],
         qbittorrent_url=runtime_config.get_with_fallback("qbittorrent_url"),
         qbittorrent_username=runtime_config.get_with_fallback("qbittorrent_username"),
         qbittorrent_password_set=bool(runtime_config.get_with_fallback("qbittorrent_password")),
@@ -438,6 +481,7 @@ def _view() -> SettingsView:
         ),
         auto_backup_enabled=_bool_setting("auto_backup_enabled", default=True),
         auto_backup_keep_count=_int_setting("auto_backup_keep_count", default=7),
+        update_check_enabled=_bool_setting("update_check_enabled", default=True),
         auto_retry_after_hours=_int_setting("auto_retry_after_hours", default=0),
         search_cache_ttl_seconds=_int_setting("search_cache_ttl_seconds", default=300),
         min_seeders=_int_setting("min_seeders", default=1),
@@ -447,6 +491,7 @@ def _view() -> SettingsView:
         path_template_audiobook=runtime_config.get("path_template_audiobook") or "",
         path_template_comic=runtime_config.get("path_template_comic") or "",
         path_template_magazine=runtime_config.get("path_template_magazine") or "",
+        path_template_manga=runtime_config.get("path_template_manga") or "",
         # Defaults surfaced to the UI so the placeholder in each input
         # shows what the format will use when left blank, and the
         # "Reset to default" button has something concrete to write.
@@ -455,6 +500,7 @@ def _view() -> SettingsView:
             "audiobook": DEFAULT_TEMPLATES[MediaFormat.AUDIOBOOK],
             "comic": DEFAULT_TEMPLATES[MediaFormat.COMIC],
             "magazine": DEFAULT_TEMPLATES[MediaFormat.MAGAZINE],
+            "manga": DEFAULT_TEMPLATES[MediaFormat.MANGA],
         },
         emit_folder_metadata=_bool_setting("emit_folder_metadata", default=False),
         library_languages=runtime_config.get("library_languages") or "en",
@@ -464,6 +510,8 @@ def _view() -> SettingsView:
         # value (which is what the running daemon currently uses).
         log_level=(runtime_config.get("log_level") or static_settings.log_level).upper(),
         application_url=runtime_config.get("application_url"),
+        url_base=_saved_url_base(),
+        url_base_active=urlbase.current(),
         # --- Download handling: search back-off, seeding rules, stalled downloads.
         search_backoff_max_hours=search_backoff.max_hours(),
         seed_rules_enabled=seeding.rules_enabled(),
@@ -490,6 +538,26 @@ def read_settings() -> SettingsView:
 @router.put("", response_model=SettingsView)
 def update_settings(payload: SettingsUpdate) -> SettingsView:
     data = payload.model_dump(exclude_unset=True)
+    # A saved key never follows a new address: changing where a connection
+    # points needs its key, token or password typed again.
+    from ..services import secret_address
+
+    moved = secret_address.check({k: v for k, v in data.items() if k in WRITABLE_KEYS})
+    if moved:
+        raise HTTPException(status_code=422, detail=tr(
+            "You changed the address for {name}, so type its key or password again. "
+            "Bindarr never sends a saved one to a new address.", name=moved))
+    # A metadata key as pasted: spaces, line breaks, wrapping quotes and (for
+    # Hardcover) a leading "Bearer " come off. Something that is only those
+    # saves nothing and says so, rather than clearing the saved key.
+    for setting, site in key_health.KEY_SETTINGS.items():
+        if isinstance(data.get(setting), str) and data[setting] != "":
+            cleaned = key_health.clean(site, data[setting])
+            if not cleaned:
+                raise HTTPException(status_code=422, detail=tr(
+                    "That isn't a {site} key: paste the key itself. Nothing was saved.",
+                    site=key_health.SITES[site][1]))
+            data[setting] = cleaned
     for key, value in data.items():
         if key not in WRITABLE_KEYS:
             continue
@@ -499,6 +567,15 @@ def update_settings(payload: SettingsUpdate) -> SettingsView:
         # Ints are coerced to str — runtime_config stores everything as Text.
         if key == "download_client" and value == "auto":
             value = None  # "auto" is the default; store nothing
+        if key == "url_base" and value == "" and static_settings.url_base.strip("/ "):
+            value = "/"  # root, over BINDARR_URL_BASE (clearing would fall back to it)
+        if key == "remote_path_mappings":
+            rows = [
+                {"remote": m["remote"].strip(), "local": m["local"].strip()}
+                for m in (value or [])
+                if m["remote"].strip() and m["local"].strip()
+            ]
+            value = json.dumps(rows) if rows else None
         if key == "prowlarr_indexer_ids":
             value = ",".join(str(i) for i in dict.fromkeys(value or []) if i >= 0)
         if key in EXTRA_KEYS and isinstance(value, bool):
@@ -507,4 +584,19 @@ def update_settings(payload: SettingsUpdate) -> SettingsView:
             runtime_config.set_(key, None)
         else:
             runtime_config.set_(key, str(value))
+        for site, (site_key, _name) in key_health.SITES.items():
+            if key == site_key:
+                key_health.clear(site)  # a new key (or none) starts afresh
     return _view()
+
+
+@router.post("/metadata/{site}/test")
+async def test_metadata_key(site: str) -> dict:
+    """Ask the site once with the saved key, even while it is refused: a
+    good answer clears the warning, a refusal sets it. Always 200 with
+    ``ok``; the reply never holds the key."""
+    from ..services.connection_tests import record_test
+
+    if site not in key_health.SITES:
+        raise HTTPException(status_code=404, detail="unknown metadata site")
+    return record_test(site, await key_health.test(site))

@@ -13,6 +13,7 @@ from urllib.parse import quote
 import httpx
 
 from .base import Message, Refused, SettingField, as_int, setting
+from ..words import keep
 
 TIMEOUT = 10.0
 
@@ -35,12 +36,12 @@ def _json(res: httpx.Response) -> dict:
 class TelegramChannel:
     name = "telegram"
     label = "Telegram"
-    note = "Make a bot with @BotFather, add it to the chat, and use the chat's id (groups start with -100)."
+    note = keep("Make a bot with @BotFather, add it to the chat, and use the chat's id (groups start with -100).")
     FIELDS = (
-        SettingField(key="telegram_bot_token", label="Bot token", secret=True),
-        SettingField(key="telegram_chat_id", label="Chat id", placeholder="-1001234567890"),
-        SettingField(key="telegram_topic_id", label="Topic id (optional)", help="For a group with topics."),
-        SettingField(key="telegram_silent", label="Send quietly unless something failed", kind="bool", default="true"),
+        SettingField(key="telegram_bot_token", label=keep("Bot token"), secret=True),
+        SettingField(key="telegram_chat_id", label=keep("Chat id"), placeholder="-1001234567890"),
+        SettingField(key="telegram_topic_id", label=keep("Topic id (optional)"), help=keep("For a group with topics.")),
+        SettingField(key="telegram_silent", label=keep("Send quietly unless something failed"), kind="bool", default="true"),
     )
 
     def __init__(self, bot_token: str, chat_id: str, topic_id: str | None = None, silent: bool = True):
@@ -70,12 +71,12 @@ class TelegramChannel:
 class GotifyChannel:
     name = "gotify"
     label = "Gotify"
-    note = "Make an application in Gotify and paste its token."
+    note = keep("Make an application in Gotify and paste its token.")
     FIELDS = (
-        SettingField(key="gotify_url", label="Gotify URL", placeholder="http://localhost:8070"),
-        SettingField(key="gotify_app_token", label="Application token", secret=True),
-        SettingField(key="gotify_priority", label="Priority (0-10)", placeholder="5",
-                     help="Failures are sent at 8 or higher."),
+        SettingField(key="gotify_url", label=keep("Gotify URL"), placeholder="http://localhost:8070"),
+        SettingField(key="gotify_app_token", label=keep("Application token"), secret=True),
+        SettingField(key="gotify_priority", label=keep("Priority (0-10)"), placeholder="5",
+                     help=keep("Failures are sent at 8 or higher.")),
     )
 
     def __init__(self, url: str, app_token: str, priority: int = 5):
@@ -100,11 +101,11 @@ class GotifyChannel:
 class PushbulletChannel:
     name = "pushbullet"
     label = "Pushbullet"
-    note = "Access token from Pushbullet, Settings, Account."
+    note = keep("Access token from Pushbullet, Settings, Account.")
     FIELDS = (
-        SettingField(key="pushbullet_access_token", label="Access token", secret=True),
-        SettingField(key="pushbullet_device_iden", label="Device id (optional)", help="Empty sends to all your devices."),
-        SettingField(key="pushbullet_channel_tag", label="Channel tag (optional)"),
+        SettingField(key="pushbullet_access_token", label=keep("Access token"), secret=True),
+        SettingField(key="pushbullet_device_iden", label=keep("Device id (optional)"), help=keep("Empty sends to all your devices.")),
+        SettingField(key="pushbullet_channel_tag", label=keep("Channel tag (optional)")),
     )
 
     def __init__(self, access_token: str, device_iden: str | None = None, channel_tag: str | None = None):
@@ -129,10 +130,10 @@ class PushbulletChannel:
 class JoinChannel:
     name = "join"
     label = "Join"
-    note = "API key from joinjoaomgcd.appspot.com. Device ids are comma-separated; empty sends to all devices."
+    note = keep("API key from joinjoaomgcd.appspot.com. Device ids are comma-separated; empty sends to all devices.")
     FIELDS = (
-        SettingField(key="join_api_key", label="API key", secret=True),
-        SettingField(key="join_device_ids", label="Device ids (optional)", placeholder="group.all"),
+        SettingField(key="join_api_key", label=keep("API key"), secret=True),
+        SettingField(key="join_device_ids", label=keep("Device ids (optional)"), placeholder="group.all"),
     )
 
     def __init__(self, api_key: str, device_ids: str = "group.all"):
@@ -155,11 +156,11 @@ class JoinChannel:
 class ProwlChannel:
     name = "prowl"
     label = "Prowl"
-    note = "API key from prowlapp.com, API Keys."
+    note = keep("API key from prowlapp.com, API Keys.")
     FIELDS = (
-        SettingField(key="prowl_api_key", label="API key", secret=True),
-        SettingField(key="prowl_priority", label="Priority (-2 to 2)", placeholder="0",
-                     help="Failures are sent at 1 or higher."),
+        SettingField(key="prowl_api_key", label=keep("API key"), secret=True),
+        SettingField(key="prowl_priority", label=keep("Priority (-2 to 2)"), placeholder="0",
+                     help=keep("Failures are sent at 1 or higher.")),
     )
 
     def __init__(self, api_key: str, priority: int = 0):
@@ -186,10 +187,10 @@ class ProwlChannel:
 class PushcutChannel:
     name = "pushcut"
     label = "Pushcut"
-    note = "Make a notification in the Pushcut app and use its name; the API key is under Account."
+    note = keep("Make a notification in the Pushcut app and use its name; the API key is under Account.")
     FIELDS = (
-        SettingField(key="pushcut_api_key", label="API key", secret=True),
-        SettingField(key="pushcut_notification_name", label="Notification name", placeholder="Bindarr"),
+        SettingField(key="pushcut_api_key", label=keep("API key"), secret=True),
+        SettingField(key="pushcut_notification_name", label=keep("Notification name"), placeholder="Bindarr"),
     )
 
     def __init__(self, api_key: str, notification_name: str):
@@ -211,10 +212,10 @@ class PushcutChannel:
 class PushsaferChannel:
     name = "pushsafer"
     label = "Pushsafer"
-    note = "Private key from pushsafer.com. Device: a device id, a group id, or a for all."
+    note = keep("Private key from pushsafer.com. Device: a device id, a group id, or a for all.")
     FIELDS = (
-        SettingField(key="pushsafer_private_key", label="Private key", secret=True),
-        SettingField(key="pushsafer_device", label="Device (optional)", placeholder="a"),
+        SettingField(key="pushsafer_private_key", label=keep("Private key"), secret=True),
+        SettingField(key="pushsafer_device", label=keep("Device (optional)"), placeholder="a"),
     )
 
     def __init__(self, private_key: str, device: str = "a"):
@@ -242,11 +243,11 @@ class PushsaferChannel:
 class SimplepushChannel:
     name = "simplepush"
     label = "Simplepush"
-    note = "The key is shown in the Simplepush app."
+    note = keep("The key is shown in the Simplepush app.")
     FIELDS = (
-        SettingField(key="simplepush_key", label="Key", secret=True),
-        SettingField(key="simplepush_event", label="Event (optional)",
-                     help="An event set up in the app picks its sound and vibration."),
+        SettingField(key="simplepush_key", label=keep("Key"), secret=True),
+        SettingField(key="simplepush_event", label=keep("Event (optional)"),
+                     help=keep("An event set up in the app picks its sound and vibration.")),
     )
 
     def __init__(self, key: str, event: str | None = None):
@@ -270,10 +271,10 @@ class SimplepushChannel:
 class NotifiarrChannel:
     name = "notifiarr"
     label = "Notifiarr"
-    note = "API key from notifiarr.com (Profile, API Keys) and the Discord channel id to post in."
+    note = keep("API key from notifiarr.com (Profile, API Keys) and the Discord channel id to post in.")
     FIELDS = (
-        SettingField(key="notifiarr_api_key", label="API key", secret=True),
-        SettingField(key="notifiarr_discord_channel", label="Discord channel id", placeholder="123456789012345678"),
+        SettingField(key="notifiarr_api_key", label=keep("API key"), secret=True),
+        SettingField(key="notifiarr_discord_channel", label=keep("Discord channel id"), placeholder="123456789012345678"),
     )
 
     def __init__(self, api_key: str, discord_channel: str):

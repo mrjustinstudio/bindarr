@@ -10,12 +10,14 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel
 from sqlalchemy import case, func
 from sqlalchemy.orm import Session, joinedload
 
+from .. import users
 from ..db import get_session
+from ..security import who
 from ..models import Book, Grab, GrabStatus, MediaFormat
 
 router = APIRouter()
@@ -59,6 +61,7 @@ def list_history(
     limit: int = Query(default=200, ge=1, le=2000),
     offset: int = Query(default=0, ge=0),
     session: Session = Depends(get_session),
+    request: Request = None,
 ) -> list[HistoryRow]:
     """Paged grab history.
 
@@ -67,6 +70,7 @@ def list_history(
     by passing offset; the frontend exposes Prev/Next at the bottom of
     the page when the response is full (operator-visible signal that
     there's more)."""
+    admin = request is None or who(request).is_admin
     event_at = _event_at_column()
     q = (
         session.query(Grab, event_at.label("event_at"))
@@ -105,7 +109,8 @@ def list_history(
                 format=grab.format,
                 indexer=grab.indexer,
                 status=grab.status,
-                error=grab.error,
+                # A User never sees folders (errors often name them).
+                error=grab.error if admin else users.scrub_paths(grab.error),
                 created_at=grab.created_at,
                 imported_at=grab.imported_at,
                 event_at=ev,

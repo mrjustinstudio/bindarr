@@ -1,280 +1,295 @@
 import { useEffect, useRef, useState } from 'react';
-import { postJSON } from '../api.js';
+import { useNavigate } from 'react-router';
+import { getJSON, postJSON } from '../api.js';
+import { useMe } from '../me.js';
+import { confirmAction } from '../feedback.js';
+import { restart, shutDown } from '../lifecycle.js';
+import { MODES, useTheme } from '../theme.js';
+import { CircleUser, Keyboard, LogOut, Monitor, Moon, Power, RefreshCw, Sun } from 'lucide-react';
+import { N, t } from '../i18n.js';
+import LanguagePicker from './LanguagePicker.jsx';
 
-// User-menu surface, in two shapes:
-//   - <UserMenu /> (default export) — top-right header dropdown for
-//     desktop. Mirrors the *arr person-icon menu without Logout
-//     (Bindarr is single-operator).
-//   - <MobileUserActions /> — flat row layout for the mobile drawer
-//     where vertical space is plentiful and a dropdown would be
-//     awkward inside another overlay.
-// Both share the action logic via the useUserActions hook so
-// shortcuts, restart, and shutdown behave identically on both.
+// The user menu (DESIGN-RULES B1.4), in two shapes:
+//   - <UserMenu /> (default export): the round person icon at top right
+//     on desktop, opening a menu in this order: My account, Theme;
+//     Keyboard shortcuts; Restart and Shut down (admins); Sign out.
+//     Arrows move, Home/End jump, Esc closes and returns to the icon.
+//   - <MobileUserActions />: the same items as rows in the phone menu.
+// Both share useUserActions, so the confirm dialogs and what follows
+// (the "Restarting…" overlay, lifecycle.js) are the same.
 //
-// The "?" item opens the global ShortcutsModal by dispatching a
-// synthetic `?` keystroke — the modal's own handler picks it up,
-// keeping ShortcutsModal self-contained.
+// Shut down shows only where Bindarr runs on its own: in Docker the
+// container would start it again (restart: unless-stopped), so there it's
+// Restart only. Language joins Theme with the five languages.
+
+const MODE_LABEL = { system: N('System'), light: N('Light'), dark: N('Dark') };
+const MODE_ICON = { system: Monitor, light: Sun, dark: Moon };
 
 function useUserActions(onAfterFire) {
-  const [busy, setBusy] = useState(null);
+  const me = useMe();
+  const admin = me.role === 'admin';
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
-  const [confirm, setConfirm] = useState(null);
+  // Until /system/lifecycle answers, offer Restart only (the safe guess).
+  const [canShutDown, setCanShutDown] = useState(false);
+
+  useEffect(() => {
+    if (!admin) return undefined;
+    let live = true;
+    getJSON('/system/lifecycle')
+      .then((r) => { if (live) setCanShutDown(!!r.can_shut_down); })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [admin]);
 
   function openShortcuts() {
     onAfterFire?.();
+    // ShortcutsModal listens for "?" itself.
     window.dispatchEvent(new KeyboardEvent('keydown', { key: '?' }));
   }
 
-  async function fire(kind) {
-    setBusy(kind);
-    setError(null);
+  async function signOut() {
     try {
-      await postJSON(`/system/${kind}`);
-      setConfirm(null);
-      onAfterFire?.();
-      window.alert(
-        kind === 'restart'
-          ? 'Restart signaled. The container will come back up if your restart policy allows; reload the page once it returns.'
-          : 'Shutdown signaled. If your container has --restart=unless-stopped or always, it will come back up — `docker stop` from the host to keep it down.',
-      );
-    } catch (e) {
-      setError(e.message);
+      await postJSON('/auth/logout');
     } finally {
-      setBusy(null);
+      // The sign-in screen comes back on reload (AuthGate re-checks).
+      window.location.reload();
     }
   }
 
-  return { busy, error, confirm, setConfirm, openShortcuts, fire };
+  async function ask(kind) {
+    const shut = kind === 'shutdown';
+    onAfterFire?.();
+    const ok = await confirmAction({
+      title: shut ? t('Shut down Bindarr?') : t('Restart Bindarr?'),
+      body: shut
+        ? t('Bindarr stops, and nothing is searched, downloaded or imported until you start it again. A scan or import that’s running finishes its current item first.')
+        : t('Bindarr stops and starts again. Pages can’t reach it for a few seconds; a scan or import that’s running finishes its current item first.'),
+      action: shut ? t('Shut down') : t('Restart'),
+      danger: shut,
+    });
+    if (!ok) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await (shut ? shutDown() : restart());
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return { me, admin, busy, error, canShutDown, ask, openShortcuts, signOut };
+}
+
+function ThemeChoices({ itemRole, className }) {
+  const { mode, setMode } = useTheme();
+  return (
+    <div role="group" aria-label={t('Theme')} className={className}>
+      {MODES.map((m) => {
+        const Icon = MODE_ICON[m];
+        const on = mode === m;
+        return (
+          <button
+            key={m}
+            type="button"
+            role={itemRole}
+            aria-checked={on}
+            onClick={() => setMode(m)}
+            className={`flex flex-1 items-center justify-center gap-1 min-h-[32px] rounded px-2 text-xs ${on
+              ? 'bg-teal-50 text-teal-800 ring-1 ring-teal-600 dark:bg-teal-900/30 dark:text-teal-200 dark:ring-teal-500'
+              : 'text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800'}`}
+          >
+            <Icon size={13} aria-hidden="true" />
+            {t(MODE_LABEL[m])}
+          </button>
+        );
+      })}
+    </div>
+  );
 }
 
 export default function UserMenu() {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
-  const actions = useUserActions(() => setOpen(false));
+  const buttonRef = useRef(null);
+  const menuRef = useRef(null);
+  const close = (refocus = false) => {
+    setOpen(false);
+    if (refocus) buttonRef.current?.focus();
+  };
+  const { me, admin, busy, error, canShutDown, ask, openShortcuts, signOut } = useUserActions(() => setOpen(false));
+  const navigate = useNavigate();
+  const signedIn = me.method === 'forms' && !!me.username;
+
+  const items = () => [...(menuRef.current?.querySelectorAll('[role^="menuitem"]:not([disabled])') ?? [])];
 
   useEffect(() => {
     if (!open) return undefined;
+    items()[0]?.focus();
     function onClick(e) {
       if (ref.current && !ref.current.contains(e.target)) setOpen(false);
     }
-    function onKey(e) {
-      if (e.key === 'Escape') setOpen(false);
-    }
     document.addEventListener('mousedown', onClick);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onClick);
-      document.removeEventListener('keydown', onKey);
-    };
+    return () => document.removeEventListener('mousedown', onClick);
   }, [open]);
 
-  const { busy, error, confirm, setConfirm, openShortcuts, fire } = actions;
+  function onKeyDown(e) {
+    const list = items();
+    const at = list.indexOf(document.activeElement);
+    const go = (i) => { e.preventDefault(); list[(i + list.length) % list.length]?.focus(); };
+    if (e.key === 'Escape') { e.preventDefault(); close(true); }
+    else if (e.key === 'ArrowDown' || (e.key === 'ArrowRight' && at >= 0)) go(at + 1);
+    else if (e.key === 'ArrowUp' || (e.key === 'ArrowLeft' && at >= 0)) go(at - 1);
+    else if (e.key === 'Home') go(0);
+    else if (e.key === 'End') go(list.length - 1);
+    else if (e.key === 'Tab') setOpen(false);
+  }
 
   return (
     <div className="relative" ref={ref}>
       <button
+        ref={buttonRef}
         type="button"
         onClick={() => setOpen((o) => !o)}
+        onKeyDown={(e) => { if (e.key === 'ArrowDown' && !open) { e.preventDefault(); setOpen(true); } }}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label="User menu"
-        className="p-2 rounded-md text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-white"
+        aria-label={t('User menu')}
+        className="p-2 rounded-full text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-white"
       >
-        <PersonCircleIcon />
+        <CircleUser size={22} aria-hidden="true" />
       </button>
 
       {open && (
         <div
+          ref={menuRef}
           role="menu"
-          className="absolute right-0 mt-2 w-56 z-40 rounded-md border border-zinc-200 bg-white shadow-lg dark:border-zinc-800 dark:bg-zinc-900 overflow-hidden"
+          aria-label={t('User menu')}
+          onKeyDown={onKeyDown}
+          className="absolute right-0 mt-2 w-64 z-40 rounded-md border border-zinc-200 bg-white shadow-lg dark:border-zinc-800 dark:bg-zinc-900 overflow-hidden"
         >
-          <MenuItem onClick={openShortcuts} icon={<KeyIcon />}>
-            Keyboard Shortcuts
-          </MenuItem>
-          <div className="border-t border-zinc-200 dark:border-zinc-800" />
-          <MenuItem
-            onClick={() => setConfirm({ kind: 'restart' })}
-            icon={<RefreshIcon />}
-            disabled={busy !== null}
-          >
-            Restart
-          </MenuItem>
-          <MenuItem
-            onClick={() => setConfirm({ kind: 'shutdown' })}
-            icon={<PowerIcon />}
-            danger
-            disabled={busy !== null}
-          >
-            Shutdown
-          </MenuItem>
-          {error && (
-            <p className="px-3 py-2 text-xs text-red-600 dark:text-red-400 border-t border-zinc-200 dark:border-zinc-800">
-              {error}
+          {signedIn && (
+            <p className="px-3 py-2 text-xs text-zinc-500 dark:text-zinc-400 border-b border-zinc-200 dark:border-zinc-800">
+              {t('Signed in as {name}', { name: <span className="font-medium text-zinc-800 dark:text-zinc-200">{me.username}</span> })}
+              {' · '}{admin ? t('Admin') : t('User')}
             </p>
+          )}
+          <MenuItem onClick={() => { setOpen(false); navigate('/account'); }} icon={<CircleUser size={14} aria-hidden="true" />}>
+            {t('My account')}
+          </MenuItem>
+          <div className="px-3 pt-2 pb-2">
+            <p className="mb-1 text-xs text-zinc-500 dark:text-zinc-400">{t('Theme')}</p>
+            <ThemeChoices itemRole="menuitemradio" className="flex gap-1" />
+          </div>
+          <div className="px-3 pb-3">
+            <label htmlFor="menu-language" className="mb-1 block text-xs text-zinc-500 dark:text-zinc-400">{t('Language')}</label>
+            <LanguagePicker id="menu-language" />
+          </div>
+          <div className="border-t border-zinc-200 dark:border-zinc-800" />
+          <MenuItem onClick={openShortcuts} icon={<Keyboard size={14} aria-hidden="true" />} hint="?">
+            {t('Keyboard shortcuts')}
+          </MenuItem>
+          {admin && (
+            <>
+              <div className="border-t border-zinc-200 dark:border-zinc-800" />
+              <MenuItem onClick={() => ask('restart')} icon={<RefreshCw size={14} aria-hidden="true" />} disabled={busy}>
+                {t('Restart')}
+              </MenuItem>
+              {canShutDown && (
+                <MenuItem onClick={() => ask('shutdown')} icon={<Power size={14} aria-hidden="true" />} danger disabled={busy}>
+                  {t('Shut down')}
+                </MenuItem>
+              )}
+            </>
+          )}
+          {signedIn && (
+            <>
+              <div className="border-t border-zinc-200 dark:border-zinc-800" />
+              <MenuItem onClick={signOut} icon={<LogOut size={14} aria-hidden="true" />}>
+                {t('Sign out')}
+              </MenuItem>
+            </>
           )}
         </div>
       )}
-
-      {confirm && (
-        <ConfirmDialog
-          kind={confirm.kind}
-          busy={busy === confirm.kind}
-          onCancel={() => setConfirm(null)}
-          onConfirm={() => fire(confirm.kind)}
-        />
+      {error && !open && (
+        <p role="alert" className="absolute right-0 mt-2 w-64 z-40 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300">
+          {error}
+        </p>
       )}
     </div>
   );
 }
 
 export function MobileUserActions() {
-  // Flat-row variant for the mobile drawer. Uses the same action
-  // logic as UserMenu (shortcuts / restart / shutdown + confirm
-  // dialog) but skips the dropdown wrapper since the drawer itself
-  // is the container.
-  const { busy, error, confirm, setConfirm, openShortcuts, fire } = useUserActions();
+  const { me, admin, busy, error, canShutDown, ask, openShortcuts, signOut } = useUserActions();
+  const navigate = useNavigate();
+  const signedIn = me.method === 'forms' && !!me.username;
+  const row = 'flex items-center gap-3 w-full min-h-[44px] px-3 rounded-md text-sm text-zinc-700 hover:bg-zinc-100 disabled:opacity-50 dark:text-zinc-200 dark:hover:bg-zinc-800';
 
   return (
     <>
-      <button
-        type="button"
-        onClick={openShortcuts}
-        data-closes-menu
-        className="flex items-center gap-3 w-full px-3 py-2 rounded-md text-sm text-zinc-700 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800"
-      >
-        <KeyIcon /> Keyboard Shortcuts
-      </button>
-      <button
-        type="button"
-        onClick={() => setConfirm({ kind: 'restart' })}
-        disabled={busy !== null}
-        className="flex items-center gap-3 w-full px-3 py-2 rounded-md text-sm text-zinc-700 hover:bg-zinc-100 disabled:opacity-50 dark:text-zinc-200 dark:hover:bg-zinc-800"
-      >
-        <RefreshIcon /> Restart
-      </button>
-      <button
-        type="button"
-        onClick={() => setConfirm({ kind: 'shutdown' })}
-        disabled={busy !== null}
-        className="flex items-center gap-3 w-full px-3 py-2 rounded-md text-sm text-red-600 hover:bg-red-50 disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-950/40"
-      >
-        <PowerIcon /> Shutdown
-      </button>
-      {error && (
-        <p className="px-3 py-1 text-xs text-red-600 dark:text-red-400">{error}</p>
+      {signedIn && (
+        <p className="px-3 pt-1 text-xs text-zinc-500 dark:text-zinc-400">
+          {t('Signed in as {name} · {role}', { name: me.username, role: admin ? t('Admin') : t('User') })}
+        </p>
       )}
-      {confirm && (
-        <ConfirmDialog
-          kind={confirm.kind}
-          busy={busy === confirm.kind}
-          onCancel={() => setConfirm(null)}
-          onConfirm={() => fire(confirm.kind)}
-        />
+      <button type="button" onClick={() => navigate('/account')} data-closes-menu className={row}>
+        <CircleUser size={14} aria-hidden="true" /> {t('My account')}
+      </button>
+      <div className="px-3 py-1">
+        <label htmlFor="phone-language" className="mb-1 block text-xs text-zinc-500 dark:text-zinc-400">{t('Language')}</label>
+        <LanguagePicker id="phone-language" />
+      </div>
+      <button type="button" onClick={openShortcuts} data-closes-menu className={row}>
+        <Keyboard size={14} aria-hidden="true" /> {t('Keyboard shortcuts')}
+      </button>
+      {admin && (
+        <>
+          <button type="button" onClick={() => ask('restart')} disabled={busy} data-closes-menu className={row}>
+            <RefreshCw size={14} aria-hidden="true" /> {t('Restart')}
+          </button>
+          {canShutDown && (
+            <button
+              type="button"
+              onClick={() => ask('shutdown')}
+              disabled={busy}
+              data-closes-menu
+              className="flex items-center gap-3 w-full min-h-[44px] px-3 rounded-md text-sm text-red-700 hover:bg-red-50 disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-950/40"
+            >
+              <Power size={14} aria-hidden="true" /> {t('Shut down')}
+            </button>
+          )}
+        </>
       )}
+      {signedIn && (
+        <button type="button" onClick={signOut} className={row}>
+          <LogOut size={14} aria-hidden="true" /> {t('Sign out')}
+        </button>
+      )}
+      {error && <p role="alert" className="px-3 py-1 text-xs text-red-600 dark:text-red-400">{error}</p>}
     </>
   );
 }
 
-function MenuItem({ onClick, icon, danger, disabled, children }) {
+function MenuItem({ onClick, icon, danger, disabled, hint, children }) {
   return (
     <button
       type="button"
       role="menuitem"
       onClick={onClick}
       disabled={disabled}
-      className={`flex items-center gap-2 w-full px-3 py-2 text-sm text-left transition disabled:opacity-50 ${
+      className={`flex items-center gap-2 w-full px-3 py-2 text-sm text-left transition disabled:opacity-50 focus:outline-none focus-visible:bg-zinc-100 dark:focus-visible:bg-zinc-800 ${
         danger
-          ? 'text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40'
+          ? 'text-red-700 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40'
           : 'text-zinc-700 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800'
       }`}
     >
       <span className="opacity-80">{icon}</span>
-      {children}
+      <span className="flex-1">{children}</span>
+      {hint && <kbd className="text-xs text-zinc-400">{hint}</kbd>}
     </button>
-  );
-}
-
-function ConfirmDialog({ kind, busy, onCancel, onConfirm }) {
-  const isShutdown = kind === 'shutdown';
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      onClick={onCancel}
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-black/50 backdrop-blur-xs"
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-sm rounded-lg max-h-full overflow-y-auto border border-zinc-200 bg-white shadow-xl dark:border-zinc-800 dark:bg-zinc-900"
-      >
-        <div className="px-5 py-3 border-b border-zinc-200 dark:border-zinc-800">
-          <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-            {isShutdown ? 'Shutdown Bindarr?' : 'Restart Bindarr?'}
-          </h2>
-        </div>
-        <p className="px-5 py-3 text-sm text-zinc-600 dark:text-zinc-400">
-          {isShutdown
-            ? 'The daemon will exit. Your container/orchestrator may bring it back up automatically — `docker stop` from the host is the supported way to keep it down.'
-            : 'The daemon exits and your container/orchestrator restarts it. The UI will be unreachable for a few seconds.'}
-        </p>
-        <div className="px-5 pb-4 pt-1 flex items-center gap-2 justify-end">
-          <button
-            type="button"
-            onClick={onCancel}
-            disabled={busy}
-            className="px-3 py-1.5 text-sm rounded-sm text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={onConfirm}
-            disabled={busy}
-            className={`px-3 py-1.5 text-sm rounded-sm font-medium text-white transition disabled:opacity-50 ${
-              isShutdown ? 'bg-red-600 hover:bg-red-700' : 'bg-teal-600 hover:bg-teal-700'
-            }`}
-          >
-            {busy ? '…' : isShutdown ? 'Shutdown' : 'Restart'}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function PersonCircleIcon() {
-  return (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="12" cy="12" r="10" />
-      <circle cx="12" cy="10" r="3" />
-      <path d="M6.6 18.4a7 7 0 0 1 10.8 0" />
-    </svg>
-  );
-}
-
-function KeyIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M21 2l-2 2m-7.6 7.6a5 5 0 1 1-7.07 7.07 5 5 0 0 1 7.07-7.07zM15.5 7.5l1.5 1.5L19 7l-1.5-1.5z" />
-    </svg>
-  );
-}
-
-function RefreshIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <polyline points="23 4 23 10 17 10" />
-      <polyline points="1 20 1 14 7 14" />
-      <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
-    </svg>
-  );
-}
-
-function PowerIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M18.36 6.64a9 9 0 1 1-12.73 0" />
-      <line x1="12" y1="2" x2="12" y2="12" />
-    </svg>
   );
 }

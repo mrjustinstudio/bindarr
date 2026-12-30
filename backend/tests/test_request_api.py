@@ -154,7 +154,7 @@ def test_lookup_upstream_failure_is_502(monkeypatch):
 def test_bulk_search_in_background_answers_at_once(monkeypatch):
     seen = []
 
-    async def fake_grab(ids):
+    async def fake_grab(ids, respect_hold=True):
         seen.append(ids)
         return {"checked": len(ids)}
 

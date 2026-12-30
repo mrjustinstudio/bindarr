@@ -1,37 +1,61 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { getJSON, patchJSON, postJSON } from '../api.js';
+import { del, getJSON, patchJSON, postForm, postJSON, withBase } from '../api.js';
 import { LANGUAGE_NAMES, formatBytes } from '../format.js';
 import { usePageTitle } from '../usePageTitle.js';
 import RecentActivity from '../components/RecentActivity.jsx';
+import { confirmAction, errorText, toast, toastError } from '../feedback.js';
 import { SearchingReleases } from '../components/Searching.jsx';
+import { Bone, BookIcon, Empty, ErrorCard } from '../components/states.jsx';
+import { useIsAdmin } from '../me.js';
+import { Check, Lock, LockOpen } from 'lucide-react';
+import FolderPicker from '../components/FolderPicker.jsx';
+import { N, labels, t, tp } from '../i18n.js';
 
 const FORMAT_PATHS = {
   ebook: '/ebooks',
   audiobook: '/audiobooks',
   comic: '/comics',
   magazine: '/magazines',
+  manga: '/manga',
 };
 
-const FORMAT_LABELS = {
-  ebook: 'eBook',
-  audiobook: 'Audiobook',
-  comic: 'Comic',
-  magazine: 'Magazine',
-};
+const FORMAT_LABELS = labels({
+  ebook: N('eBook'),
+  audiobook: N('Audiobook'),
+  comic: N('Comic'),
+  magazine: N('Magazine'),
+  manga: N('Manga'),
+});
 
-const ALL_FORMATS = ['ebook', 'audiobook', 'comic', 'magazine'];
+// The words shown for a book's status (the codes stay as they are).
+const STATUS_WORDS = labels({
+  wanted: N('wanted'),
+  downloading: N('downloading'),
+  downloaded: N('downloaded'),
+  missing: N('missing'),
+});
+
+const ALL_FORMATS = ['ebook', 'audiobook', 'comic', 'manga', 'magazine'];
 
 export default function BookDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
+  // Users browse read-only: no editors, toggles, deletes or releases (the
+  // releases search is admin-only on the server too).
+  const admin = useIsAdmin();
   const [book, setBook] = useState(null);
-  const [error, setError] = useState(null);
+  // book stays null until the first load answers (placeholders); a failed
+  // first load shows the error card, a failed reload a toast. Actions
+  // report through toasts.
+  const [loadError, setLoadError] = useState(null);
+  const loaded = useRef(false);
   const [releases, setReleases] = useState(null);
   const [releasesLoading, setReleasesLoading] = useState(false);
   const [releasesError, setReleasesError] = useState(null);
+  // Bumped by Try again to ask the indexers once more.
+  const [releasesAttempt, setReleasesAttempt] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
-  const [refreshResult, setRefreshResult] = useState(null);
   const [rescanning, setRescanning] = useState(false);
   // Active "view" format for the releases section. Initialized from the
   // first format the book wants OR has, so the page lands on something
@@ -74,12 +98,23 @@ export default function BookDetail() {
         if (current) return current;
         return ALL_FORMATS.find((f) => data[`want_${f}`] || data[`has_${f}`]) || 'ebook';
       });
+      loaded.current = true;
+      setLoadError(null);
     } catch (e) {
-      setError(e.message);
+      if (loaded.current) toastError(e);
+      else setLoadError(e);
     }
   }
 
+  function retryLoad() {
+    setLoadError(null);
+    loadBook();
+    loadEditions();
+  }
+
   useEffect(() => {
+    // Another book's page: start again from placeholders.
+    loaded.current = false;
     loadBook();
     loadEditions();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -88,7 +123,7 @@ export default function BookDetail() {
   // Re-fetch releases when the view format changes — the per-format
   // endpoints search Prowlarr with format-specific category filters.
   useEffect(() => {
-    if (!book || !viewFormat) return;
+    if (!book || !viewFormat || !admin) return;
     const path = FORMAT_PATHS[viewFormat];
     setReleasesLoading(true);
     setReleasesError(null);
@@ -97,19 +132,23 @@ export default function BookDetail() {
     let live = true;
     getJSON(`${path}/${book.id}/releases`)
       .then((found) => live && setReleases(found))
-      .catch((e) => live && setReleasesError(e.message))
+      .catch((e) => live && setReleasesError(e))
       .finally(() => live && setReleasesLoading(false));
     return () => {
       live = false;
     };
-  }, [book?.id, viewFormat]);
+  }, [book?.id, viewFormat, releasesAttempt, admin]);
 
+  // true when saved; a failure is a toast and false, so an open editor
+  // can stay open with what was typed.
   async function patchBook(patch) {
     try {
       const next = await patchJSON(`/books/${id}`, patch);
       setBook(next);
+      return true;
     } catch (e) {
-      setError(e.message);
+      toastError(e);
+      return false;
     }
   }
 
@@ -118,18 +157,19 @@ export default function BookDetail() {
       await patchJSON(`/authors/${book.author_id}`, { monitored: !book.author_monitored });
       setBook({ ...book, author_monitored: !book.author_monitored });
     } catch (e) {
-      setError(e.message);
+      toastError(e);
     }
   }
 
   async function refreshAuthor() {
     setRefreshing(true);
-    setRefreshResult(null);
     try {
       const data = await postJSON(`/authors/${book.author_id}/refresh`, {});
-      setRefreshResult(data);
+      toast(data?.added > 0
+        ? tp(data.added, 'Refreshed {author}: added {n} new book.', 'Refreshed {author}: added {n} new books.', { author: book.author })
+        : t('Refreshed {author}: no new books found.', { author: book.author }));
     } catch (e) {
-      setError(e.message);
+      toastError(e);
     } finally {
       setRefreshing(false);
     }
@@ -140,16 +180,33 @@ export default function BookDetail() {
     try {
       const next = await postJSON(`/ebooks/${book.id}/rescan`, {});
       setBook(next);
+      toast(t('Metadata rescanned.'));
     } catch (e) {
-      setError(e.message);
+      toastError(e);
     } finally {
       setRescanning(false);
     }
   }
 
   if (!book) {
-    if (error) return <p className="text-sm text-red-600 dark:text-red-400">{error}</p>;
-    return <p className="text-sm text-zinc-500 dark:text-zinc-400">Loading…</p>;
+    if (loadError?.status === 404) {
+      return (
+        <Empty icon={<BookIcon />} title={t('This book isn’t here any more.')} action={{ to: '/ebooks', label: t('Back to the library') }}>
+          {t('It may have been deleted, or never added.')}
+        </Empty>
+      );
+    }
+    if (loadError) {
+      return (
+        <div className="space-y-4 max-w-5xl">
+          <ErrorCard error={loadError} onRetry={retryLoad} title={t('Couldn’t load this book.')} />
+          <Link to="/ebooks" className="text-sm text-zinc-500 hover:text-teal-700 dark:text-zinc-400 dark:hover:text-teal-300">
+            {t('← Back to the library')}
+          </Link>
+        </div>
+      );
+    }
+    return <BookPageBones />;
   }
 
   const availableFormats = ALL_FORMATS.filter(
@@ -170,29 +227,39 @@ export default function BookDetail() {
           <div className="shrink-0 space-y-2">
             {book.cover_url ? (
               <img
-                src={book.cover_url}
+                src={withBase(book.cover_url)}
                 alt=""
                 className="w-40 md:w-48 aspect-[2/3] object-cover rounded-md shadow-sm"
               />
             ) : (
-              <div className="w-40 md:w-48 aspect-[2/3] bg-zinc-100 dark:bg-zinc-800 rounded-md flex items-center justify-center text-zinc-400 dark:text-zinc-500 text-xs">
-                No cover
+              <div className="w-40 md:w-48 aspect-[2/3] bg-zinc-100 dark:bg-zinc-800 rounded-md flex items-center justify-center text-zinc-600 dark:text-zinc-400 text-xs">
+                {t('No cover')}
               </div>
             )}
-            <CoverUrlEditor
-              value={book.cover_url || ''}
-              onSave={(next) => patchBook({ cover_url: next })}
-            />
-            <CoverUploader bookId={book.id} onUploaded={loadBook} />
+            {admin && (
+              <>
+                <CoverUrlEditor
+                  value={book.cover_url || ''}
+                  onSave={(next) => patchBook({ cover_url: next })}
+                />
+                <CoverUploader bookId={book.id} onUploaded={loadBook} />
+              </>
+            )}
           </div>
 
           {/* Right column: title, author, badges, metadata */}
           <div className="flex-1 min-w-0 space-y-3">
             <div>
-              <TitleEditor
-                value={book.title}
-                onSave={(next) => patchBook({ title: next })}
-              />
+              {admin ? (
+                <TitleEditor
+                  value={book.title}
+                  onSave={(next) => patchBook({ title: next })}
+                />
+              ) : (
+                <h1 className="text-2xl font-semibold text-zinc-900 dark:text-zinc-100 min-w-0">
+                  {book.title}
+                </h1>
+              )}
               <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
                 <Link
                   to={`/authors/${book.author_id}`}
@@ -218,8 +285,8 @@ export default function BookDetail() {
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded-sm bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
-                {book.status}
+              <span className="text-xs uppercase tracking-wide px-1.5 py-0.5 rounded-sm bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+                {Object.hasOwn(STATUS_WORDS, book.status) ? STATUS_WORDS[book.status] : book.status}
               </span>
               {ALL_FORMATS.map((f) => (
                 <FormatBadge
@@ -231,43 +298,50 @@ export default function BookDetail() {
               ))}
             </div>
 
-            <BookMetadataBlock book={book} onPatch={patchBook} />
+            <BookMetadataBlock book={book} onPatch={patchBook} readOnly={!admin} />
           </div>
         </div>
 
         {/* Controls strip — toggles + author monitor + rescan */}
+        {admin && (
         <div className="border-t border-zinc-200 dark:border-zinc-800 px-6 py-4 space-y-2">
           <ToggleRow
-            label="Monitor this book"
-            help="Bindarr keeps trying to acquire desired formats until they're downloaded."
+            label={t('Monitor this book')}
+            help={t('Bindarr keeps trying to acquire desired formats until they\'re downloaded.')}
             checked={book.monitored}
             onChange={() => patchBook({ monitored: !book.monitored })}
           />
           <div className="grid grid-cols-2 gap-x-6">
             <ToggleRow
-              label="Want eBook"
+              label={t('Want the eBook')}
               checked={book.want_ebook}
               onChange={() => patchBook({ want_ebook: !book.want_ebook })}
             />
             <ToggleRow
-              label="Want Audiobook"
+              label={t('Want the audiobook')}
               checked={book.want_audiobook}
               onChange={() => patchBook({ want_audiobook: !book.want_audiobook })}
             />
             <ToggleRow
-              label="Want Comic"
+              label={t('Want the comic')}
               checked={book.want_comic}
               onChange={() => patchBook({ want_comic: !book.want_comic })}
             />
             <ToggleRow
-              label="Want Magazine"
+              label={t('Want the manga')}
+              checked={book.want_manga}
+              onChange={() => patchBook({ want_manga: !book.want_manga })}
+            />
+            <ToggleRow
+              label={t('Want the magazine')}
               checked={book.want_magazine}
               onChange={() => patchBook({ want_magazine: !book.want_magazine })}
             />
           </div>
+          <FolderPicker value={book.library_folder_id} onChange={(v) => patchBook({ library_folder_id: v })} />
           <ToggleRow
-            label={`Monitor ${book.author}`}
-            help="Auto-discover and add new books from this author."
+            label={t('Monitor {author}', { author: book.author })}
+            help={t('Auto-discover and add new books from this author.')}
             checked={book.author_monitored}
             onChange={toggleAuthorMonitored}
             trailing={
@@ -276,58 +350,46 @@ export default function BookDetail() {
                 disabled={refreshing}
                 className="text-xs px-2 py-1 rounded-sm border border-zinc-300 text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
               >
-                {refreshing ? 'Refreshing…' : 'Refresh now'}
+                {refreshing ? t('Refreshing…') : t('Refresh')}
               </button>
             }
           />
-          {refreshResult && (
-            <p className="text-xs text-teal-700 dark:text-teal-400">
-              {refreshResult.added > 0
-                ? `Added ${refreshResult.added} new book${refreshResult.added === 1 ? '' : 's'}.`
-                : 'No new books found.'}
-            </p>
-          )}
 
-          <SeriesEditor book={book} onChange={setBook} onError={setError} />
+          <SeriesEditor book={book} onChange={setBook} />
 
           <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-3 flex-wrap">
             <button
               onClick={rescanMetadata}
               disabled={rescanning}
               className="text-xs text-zinc-500 hover:text-teal-700 disabled:opacity-50 dark:text-zinc-400 dark:hover:text-teal-300"
-              title="Re-fetch cover/description/publish-date from the original metadata provider"
+              title={t('Re-fetch cover/description/publish-date from the original metadata provider')}
             >
-              {rescanning ? 'Rescanning…' : 'Rescan metadata'}
+              {rescanning ? t('Rescanning…') : t('Rescan metadata')}
             </button>
             <DeleteBookButton
-              bookId={book.id}
-              authorId={book.author_id}
+              book={book}
+              files={(editions || []).map((e) => e.file_path).filter(Boolean)}
               navigate={navigate}
-              onError={setError}
             />
           </div>
         </div>
+        )}
       </div>
-
-      {error && (
-        <p className="text-sm text-red-600 dark:text-red-400">
-          {error}
-          <button className="ml-2 underline" onClick={() => setError(null)}>dismiss</button>
-        </p>
-      )}
 
       <OwnedEditions
         editions={editions}
         bookId={book.id}
         onChange={async () => { await Promise.all([loadBook(), loadEditions()]); }}
         onReplace={jumpToReplace}
+        readOnly={!admin}
       />
 
       {/* Releases */}
+      {admin && (
       <section ref={releasesRef} className="space-y-3 scroll-mt-4">
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <h2 className="text-sm font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-            {FORMAT_LABELS[viewFormat] || 'eBook'} releases (Prowlarr)
+            {t('{format} releases (Prowlarr)', { format: FORMAT_LABELS[viewFormat] || t('eBook') })}
           </h2>
           {availableFormats.length > 1 && (
             <div className="flex gap-1">
@@ -337,7 +399,7 @@ export default function BookDetail() {
                   onClick={() => setViewFormat(f)}
                   className={`text-xs px-2 py-1 rounded-md transition ${
                     f === viewFormat
-                      ? 'bg-teal-600 text-white dark:bg-teal-500'
+                      ? 'bg-teal-600 text-white dark:bg-teal-600'
                       : 'text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800'
                   }`}
                 >
@@ -349,15 +411,22 @@ export default function BookDetail() {
         </div>
         <SearchingReleases searching={releasesLoading ? `${viewFormat}/${book.id}` : null} />
         {releasesError && (
-          <div className="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300">
-            {releasesError}
-            {releasesError.toLowerCase().includes('prowlarr') && (
-              <p className="mt-1 text-xs opacity-80">Configure Prowlarr in Settings, then try again.</p>
-            )}
-          </div>
+          <ErrorCard
+            compact
+            error={releasesError}
+            onRetry={() => setReleasesAttempt((n) => n + 1)}
+            title={t('Couldn’t search the indexers.')}
+            setupTo="/settings/indexers"
+          />
         )}
         {releases && releases.length === 0 && (
-          <p className="text-sm text-zinc-500 dark:text-zinc-400">No releases found.</p>
+          <Empty
+            compact
+            title={t('No releases found.')}
+            action={{ label: t('Search again'), onClick: () => setReleasesAttempt((n) => n + 1) }}
+          >
+            {t('The indexers had nothing for this {format} right now.', { format: (FORMAT_LABELS[viewFormat] || t('eBook')).toLowerCase() })}
+          </Empty>
         )}
         {releases && releases.length > 0 && (
           <ReleasesTable
@@ -367,20 +436,46 @@ export default function BookDetail() {
           />
         )}
       </section>
+      )}
 
-      <RecentActivity bookId={book.id} title="Activity for this book" />
+      <RecentActivity bookId={book.id} title={t('Activity for this book')} />
+    </div>
+  );
+}
+
+// Placeholders in the book page's shape: cover, title, a few lines, then
+// the controls strip.
+function BookPageBones() {
+  return (
+    <div role="status" aria-live="polite" className="space-y-6 max-w-5xl">
+      <span className="sr-only">{t('Loading this book…')}</span>
+      <div className="rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+        <div className="flex flex-col md:flex-row gap-6 p-6">
+          <Bone className="w-40 md:w-48 aspect-[2/3] rounded-md shrink-0" />
+          <div className="flex-1 space-y-3">
+            <Bone className="h-8 w-2/3" />
+            <Bone className="h-4 w-1/3" />
+            <Bone className="h-5 w-48" />
+            <Bone className="h-4 w-full" />
+            <Bone className="h-4 w-5/6" />
+            <Bone className="h-4 w-4/6" />
+          </div>
+        </div>
+        <div className="border-t border-zinc-200 dark:border-zinc-800 px-6 py-4 space-y-3">
+          <Bone className="h-5 w-56" />
+          <Bone className="h-5 w-72 max-w-full" />
+        </div>
+      </div>
     </div>
   );
 }
 
 function CopyPath({ value }) {
-  // Click-to-copy with brief "Copied!" state. Falls back to a select-all
-  // text node when navigator.clipboard is unavailable (older browsers,
-  // non-https contexts) — operator can ctrl+c the highlighted run.
-  const [copied, setCopied] = useState(false);
-
+  // Click to copy, with a toast. Falls back to a select-all text node
+  // when navigator.clipboard is unavailable (older browsers, non-https
+  // contexts) so the path can be copied with Ctrl+C.
   if (!value) {
-    return <span className="text-zinc-400 dark:text-zinc-500 text-xs">—</span>;
+    return <span className="text-zinc-500 dark:text-zinc-400 text-xs">—</span>;
   }
 
   async function copy(e) {
@@ -388,18 +483,18 @@ function CopyPath({ value }) {
     try {
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(value);
+        toast(t('Path copied.'));
       } else {
-        // Fallback: select the text node so the operator can copy manually.
+        // Fallback: select the text node so it can be copied by hand.
         const sel = window.getSelection();
         const range = document.createRange();
         range.selectNodeContents(e.currentTarget);
         sel.removeAllRanges();
         sel.addRange(range);
+        toast.info(t('Path selected. Press Ctrl+C to copy it.'));
       }
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1200);
     } catch {
-      /* swallow — UI still shows the path either way */
+      toast.info(t('Couldn’t copy here. Select the path and copy it yourself.'));
     }
   }
 
@@ -407,86 +502,65 @@ function CopyPath({ value }) {
     <button
       type="button"
       onClick={copy}
-      title={copied ? 'Copied to clipboard' : `Copy: ${value}`}
-      className={`block w-full text-left font-mono text-xs truncate transition ${
-        copied
-          ? 'text-teal-700 dark:text-teal-400'
-          : 'text-zinc-500 hover:text-teal-700 dark:text-zinc-400 dark:hover:text-teal-300'
-      }`}
+      title={t('Copy: {path}', { path: value })}
+      className="block w-full text-left font-mono text-xs truncate transition text-zinc-500 hover:text-teal-700 dark:text-zinc-400 dark:hover:text-teal-300"
     >
-      {copied ? '✓ Copied' : value}
+      {value}
     </button>
   );
 }
 
-function DeleteBookButton({ bookId, authorId, navigate, onError }) {
-  // Two-step confirm with optional file deletion. After success we
-  // bounce to the author detail page since the book itself no longer
-  // exists; falling back to /authors when there's no author context
-  // (shouldn't happen in practice but defensively safe).
-  const [confirming, setConfirming] = useState(false);
-  const [deleteFiles, setDeleteFiles] = useState(false);
+function DeleteBookButton({ book, files, navigate }) {
+  // Two ways out, each asking first: the book alone (its files stay, so
+  // the download client can keep seeding) or the book and its files.
+  // After success we go to the author's page, since the book is gone.
   const [busy, setBusy] = useState(false);
 
-  async function remove() {
+  async function remove(deleteFiles) {
+    const ok = await confirmAction(deleteFiles
+      ? {
+          title: t('Delete this book and its files?'),
+          body: files.length
+            ? t('The book is taken out of Bindarr and these files are deleted (to the recycle bin if one is set up).')
+            : t('The book is taken out of Bindarr. It has no files on disk.'),
+          detail: files.join('\n'),
+          action: t('Delete book and files'),
+        }
+      : {
+          title: t('Delete this book?'),
+          body: t('The book and its history are taken out of Bindarr. Its files stay on disk.'),
+          action: t('Delete book'),
+        });
+    if (!ok) return;
     setBusy(true);
     try {
-      const r = await fetch(
-        `/api/books/${bookId}?delete_files=${deleteFiles}`,
-        { method: 'DELETE' },
-      );
-      if (!r.ok) {
-        let detail = '';
-        try {
-          const body = await r.json();
-          if (body && typeof body.detail === 'string') detail = body.detail;
-        } catch {}
-        throw new Error(detail || `${r.status} ${r.statusText}`);
-      }
-      navigate(authorId ? `/authors/${authorId}` : '/authors');
+      await del(`/books/${book.id}?delete_files=${deleteFiles}`);
+      toast(t('Deleted {title}.', { title: book.title }));
+      navigate(book.author_id ? `/authors/${book.author_id}` : '/authors');
     } catch (e) {
-      onError?.(e.message);
-    } finally {
+      toastError(e);
       setBusy(false);
     }
   }
 
-  if (!confirming) {
-    return (
-      <button
-        onClick={() => setConfirming(true)}
-        className="text-xs text-zinc-500 hover:text-red-600 dark:text-zinc-400 dark:hover:text-red-400"
-      >
-        Delete book
-      </button>
-    );
-  }
-
   return (
     <div className="flex items-center gap-3 flex-wrap">
-      <label className="flex items-center gap-1.5 text-xs text-zinc-700 dark:text-zinc-300">
-        <input
-          type="checkbox"
-          checked={deleteFiles}
-          onChange={(e) => setDeleteFiles(e.target.checked)}
-          className="accent-red-600 dark:accent-red-400"
-        />
-        Also delete files on disk
-      </label>
       <button
-        onClick={remove}
+        onClick={() => remove(false)}
         disabled={busy}
-        className="text-xs px-2.5 py-1 rounded-sm bg-red-600 text-white hover:bg-red-700 disabled:opacity-50"
+        className="text-xs text-zinc-500 hover:text-red-600 disabled:opacity-50 dark:text-zinc-400 dark:hover:text-red-400"
       >
-        {busy ? 'Deleting…' : 'Confirm delete'}
+        {busy ? t('Deleting…') : t('Delete book')}
       </button>
-      <button
-        onClick={() => { setConfirming(false); setDeleteFiles(false); }}
-        disabled={busy}
-        className="text-xs text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
-      >
-        Cancel
-      </button>
+      {files.length > 0 && (
+        <button
+          onClick={() => remove(true)}
+          disabled={busy}
+          className="text-xs text-zinc-500 hover:text-red-600 disabled:opacity-50 dark:text-zinc-400 dark:hover:text-red-400"
+        >
+          {t('Delete book and files')}
+        </button>
+      )}
     </div>
   );
 }
@@ -496,25 +570,20 @@ function CoverUploader({ bookId, onUploaded }) {
   // data_dir/covers/<id>.<ext>, sets book.cover_url to the served
   // path, and the caller's loadBook() refresh picks the new URL up.
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(null);
   const ref = useRef(null);
 
   async function pick(e) {
     const file = e.target.files?.[0];
     if (!file) return;
     setBusy(true);
-    setError(null);
     try {
       const form = new FormData();
       form.append('file', file);
-      const r = await fetch(`/api/books/${bookId}/cover`, { method: 'POST', body: form });
-      if (!r.ok) {
-        const body = await r.json().catch(() => ({}));
-        throw new Error(body.detail || `${r.status} ${r.statusText}`);
-      }
+      await postForm(`/books/${bookId}/cover`, form);
+      toast(t('Cover uploaded.'));
       await onUploaded?.();
     } catch (err) {
-      setError(err.message);
+      toastError(err);
     } finally {
       setBusy(false);
       if (ref.current) ref.current.value = '';
@@ -536,13 +605,12 @@ function CoverUploader({ bookId, onUploaded }) {
         htmlFor={`cover-upload-${bookId}`}
         className={`block text-xs cursor-pointer ${
           busy
-            ? 'text-zinc-400 dark:text-zinc-500'
+            ? 'text-zinc-500 dark:text-zinc-400'
             : 'text-zinc-500 hover:text-teal-700 dark:text-zinc-400 dark:hover:text-teal-300'
         }`}
       >
-        {busy ? 'Uploading…' : 'Upload cover…'}
+        {busy ? t('Uploading…') : t('Upload cover…')}
       </label>
-      {error && <p className="text-xs text-red-600 dark:text-red-400">{error}</p>}
     </div>
   );
 }
@@ -554,10 +622,11 @@ function TitleEditor({ value, onSave }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(value);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(null);
 
   useEffect(() => { setDraft(value); }, [value]);
 
+  // onSave toasts its own error and answers false; the editor then stays
+  // open with what was typed.
   async function save() {
     const next = draft.trim();
     if (!next || next === value) {
@@ -566,12 +635,11 @@ function TitleEditor({ value, onSave }) {
       return;
     }
     setBusy(true);
-    setError(null);
     try {
-      await onSave(next);
-      setEditing(false);
-    } catch (e) {
-      setError(e.message);
+      if ((await onSave(next)) !== false) {
+        setEditing(false);
+        toast(t('Renamed.'));
+      }
     } finally {
       setBusy(false);
     }
@@ -589,9 +657,9 @@ function TitleEditor({ value, onSave }) {
             if (e.key === 'Escape') {
               setEditing(false);
               setDraft(value);
-              setError(null);
             }
           }}
+          aria-label={t('Title')}
           className="w-full text-2xl font-semibold px-2 py-1 rounded-sm bg-white border border-zinc-300 text-zinc-900 focus:outline-hidden focus:border-teal-600 dark:bg-zinc-950 dark:border-zinc-700 dark:text-zinc-100 dark:focus:border-teal-400"
         />
         <div className="flex items-center gap-2">
@@ -600,16 +668,15 @@ function TitleEditor({ value, onSave }) {
             disabled={busy}
             className="text-xs px-2 py-0.5 rounded-sm bg-teal-600 text-white hover:bg-teal-700 disabled:opacity-40"
           >
-            {busy ? 'Saving…' : 'Save'}
+            {busy ? t('Saving…') : t('Save')}
           </button>
           <button
-            onClick={() => { setEditing(false); setDraft(value); setError(null); }}
+            onClick={() => { setEditing(false); setDraft(value); }}
             disabled={busy}
             className="text-xs text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
           >
-            Cancel
+            {t('Cancel')}
           </button>
-          {error && <span className="text-xs text-red-600 dark:text-red-400">{error}</span>}
         </div>
       </div>
     );
@@ -622,10 +689,10 @@ function TitleEditor({ value, onSave }) {
       </h1>
       <button
         onClick={() => setEditing(true)}
-        title="Rename book"
-        className="text-xs text-zinc-500 hover:text-teal-700 dark:text-zinc-400 dark:hover:text-teal-300 opacity-0 group-hover/title:opacity-100 transition shrink-0"
+        title={t('Rename book')}
+        className="text-xs text-zinc-500 hover:text-teal-700 dark:text-zinc-400 dark:hover:text-teal-300 opacity-0 group-hover/title:opacity-100 focus:opacity-100 transition shrink-0"
       >
-        Rename
+        {t('Rename')}
       </button>
     </div>
   );
@@ -645,8 +712,10 @@ function CoverUrlEditor({ value, onSave }) {
   async function commit(next) {
     setBusy(true);
     try {
-      await onSave(next);
-      setEditing(false);
+      if ((await onSave(next)) !== false) {
+        setEditing(false);
+        toast(next ? t('Cover saved.') : t('Cover cleared. The next rescan fills it in again.'));
+      }
     } finally {
       setBusy(false);
     }
@@ -658,7 +727,7 @@ function CoverUrlEditor({ value, onSave }) {
         onClick={() => setEditing(true)}
         className="text-xs text-zinc-500 hover:text-teal-700 dark:text-zinc-400 dark:hover:text-teal-300"
       >
-        {value ? 'Change cover URL' : 'Set cover URL'}
+        {value ? t('Change cover URL') : t('Set cover URL')}
       </button>
     );
   }
@@ -674,6 +743,7 @@ function CoverUrlEditor({ value, onSave }) {
           if (e.key === 'Escape') { setEditing(false); setDraft(value); }
         }}
         placeholder="https://…"
+        aria-label={t('Cover URL')}
         className="w-full px-2 py-1 rounded-md bg-white border border-zinc-300 text-zinc-900 placeholder-zinc-400 text-xs focus:outline-hidden focus:border-teal-600 dark:bg-zinc-950 dark:border-zinc-700 dark:placeholder-zinc-500 dark:text-zinc-100 dark:focus:border-teal-400"
       />
       <div className="flex gap-1.5">
@@ -682,16 +752,16 @@ function CoverUrlEditor({ value, onSave }) {
           disabled={busy || draft === value}
           className="text-xs px-2 py-0.5 rounded-sm bg-teal-600 text-white hover:bg-teal-700 disabled:opacity-40 dark:bg-teal-500 dark:hover:bg-teal-400 dark:text-zinc-950"
         >
-          {busy ? 'Saving…' : 'Save'}
+          {busy ? t('Saving…') : t('Save')}
         </button>
         {value && (
           <button
             onClick={() => commit('')}
             disabled={busy}
-            title="Clear override — rescan loop will refill from the provider"
+            title={t('Clear override — rescan loop will refill from the provider')}
             className="text-xs px-2 py-0.5 rounded-sm text-zinc-500 hover:text-red-600 disabled:opacity-50 dark:text-zinc-400 dark:hover:text-red-400"
           >
-            Clear
+            {t('Clear')}
           </button>
         )}
         <button
@@ -699,14 +769,14 @@ function CoverUrlEditor({ value, onSave }) {
           disabled={busy}
           className="text-xs px-2 py-0.5 text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
         >
-          Cancel
+          {t('Cancel')}
         </button>
       </div>
     </div>
   );
 }
 
-function OwnedEditions({ editions, bookId, onChange, onReplace }) {
+function OwnedEditions({ editions, bookId, onChange, onReplace, readOnly = false }) {
   // Show only acquired (file_path-not-null) rows. The endpoint also
   // returns pre-import slots, but the operator's question here is
   // "what do I actually have"; in-flight slots belong to the Activity
@@ -716,16 +786,19 @@ function OwnedEditions({ editions, bookId, onChange, onReplace }) {
   // misreport ownedFormats and let the operator pick a format the
   // backend will 409 on.
   if (editions === null || editions === undefined) return null;
-  const acquired = editions.filter((e) => e.file_path);
+  // has_file: a User gets no path from the server, only the file's name.
+  const acquired = editions.filter((e) => e.file_path || e.has_file);
   // Format keys this book already owns — gates the manual-add format
   // dropdown so the operator can't pick a format that already has a
   // file_path linked (server would 409 anyway).
   const ownedFormats = new Set(acquired.map((e) => e.format));
+  // Users have nothing to add here, so an empty section stays hidden.
+  if (readOnly && acquired.length === 0) return null;
   return (
     <section className="space-y-3">
       <div className="flex items-baseline justify-between gap-3 flex-wrap">
         <h2 className="text-sm font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-          Owned editions
+          {t('Owned editions')}
         </h2>
       </div>
       {acquired.length > 0 && (
@@ -733,13 +806,13 @@ function OwnedEditions({ editions, bookId, onChange, onReplace }) {
           <table className="min-w-full text-sm">
             <thead className="bg-zinc-50 text-xs uppercase tracking-wider text-zinc-500 dark:bg-zinc-800/60 dark:text-zinc-400">
               <tr>
-                <th className="px-3 py-2 text-left">Format</th>
-                <th className="px-3 py-2 text-left">Quality</th>
-                <th className="px-3 py-2 text-right">Size</th>
-                <th className="px-3 py-2 text-left">Source</th>
-                <th className="px-3 py-2 text-right">Downloaded</th>
-                <th className="px-3 py-2 text-left">File</th>
-                <th className="px-3 py-2"></th>
+                <th className="px-3 py-2 text-left">{t('Format')}</th>
+                <th className="px-3 py-2 text-left">{t('Quality')}</th>
+                <th className="px-3 py-2 text-right">{t('Size')}</th>
+                <th className="px-3 py-2 text-left">{t('Source')}</th>
+                <th className="px-3 py-2 text-right">{t('Downloaded')}</th>
+                <th className="px-3 py-2 text-left">{t('File')}</th>
+                {!readOnly && <th className="px-3 py-2"></th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
@@ -750,17 +823,20 @@ function OwnedEditions({ editions, bookId, onChange, onReplace }) {
                   bookId={bookId}
                   onChange={onChange}
                   onReplace={onReplace ? () => onReplace(e.format) : null}
+                  readOnly={readOnly}
                 />
               ))}
             </tbody>
           </table>
         </div>
       )}
-      <ManualEditionForm
-        bookId={bookId}
-        ownedFormats={ownedFormats}
-        onAdded={onChange}
-      />
+      {!readOnly && (
+        <ManualEditionForm
+          bookId={bookId}
+          ownedFormats={ownedFormats}
+          onAdded={onChange}
+        />
+      )}
     </section>
   );
 }
@@ -793,9 +869,11 @@ function ManualEditionForm({ bookId, ownedFormats, onAdded }) {
       setOpen(false);
       setPath('');
       setQuality('');
+      toast(t('File linked.'));
       await onAdded?.();
     } catch (e) {
-      setError(e.message);
+      // Usually about the path just typed, so it stays next to the field.
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -807,7 +885,7 @@ function ManualEditionForm({ bookId, ownedFormats, onAdded }) {
         onClick={() => setOpen(true)}
         className="text-xs text-teal-700 hover:text-teal-600 dark:text-teal-400 dark:hover:text-teal-300"
       >
-        + Link a file manually
+        {t('+ Link a file manually')}
       </button>
     );
   }
@@ -817,19 +895,18 @@ function ManualEditionForm({ bookId, ownedFormats, onAdded }) {
   return (
     <div className="rounded-md border border-zinc-200 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-900 space-y-2">
       <div className="text-xs text-zinc-500 dark:text-zinc-400">
-        Register an existing file or audiobook folder as an edition. Bindarr won't
-        move or copy the file — it just records the path.
+        {t('Register an existing file or audiobook folder as an edition. Bindarr won’t move or copy the file — it just records the path.')}
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <select
           value={format}
           onChange={(e) => setFormat(e.target.value)}
+          aria-label={t('Format')}
           className="text-xs px-2 py-1 rounded-sm border border-zinc-300 bg-white text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
         >
           {ALL_FORMATS.map((f) => (
             <option key={f} value={f} disabled={ownedFormats.has(f)}>
-              {FORMAT_LABELS[f]}
-              {ownedFormats.has(f) ? ' (already linked)' : ''}
+              {ownedFormats.has(f) ? t('{format} (already linked)', { format: FORMAT_LABELS[f] }) : FORMAT_LABELS[f]}
             </option>
           ))}
         </select>
@@ -837,12 +914,14 @@ function ManualEditionForm({ bookId, ownedFormats, onAdded }) {
           value={path}
           onChange={(e) => setPath(e.target.value)}
           placeholder="/absolute/path/to/file-or-folder"
+          aria-label={t('Path to the file or folder')}
           className="flex-1 min-w-[min(260px,100%)] px-2 py-1 rounded-sm border border-zinc-300 bg-white text-sm text-zinc-900 placeholder-zinc-400 focus:outline-hidden focus:border-teal-600 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-teal-400"
         />
         <input
           value={quality}
           onChange={(e) => setQuality(e.target.value)}
-          placeholder="quality (optional)"
+          placeholder={t('Quality (optional)')}
+          aria-label={t('Quality')}
           className="w-32 px-2 py-1 rounded-sm border border-zinc-300 bg-white text-sm text-zinc-900 placeholder-zinc-400 focus:outline-hidden focus:border-teal-600 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-teal-400"
         />
         <button
@@ -850,14 +929,14 @@ function ManualEditionForm({ bookId, ownedFormats, onAdded }) {
           disabled={busy || !path.trim()}
           className="text-xs px-3 py-1 rounded-sm bg-teal-600 text-white hover:bg-teal-700 disabled:opacity-40 dark:bg-teal-500 dark:hover:bg-teal-400 dark:text-zinc-950"
         >
-          {busy ? 'Linking…' : 'Link'}
+          {busy ? t('Linking…') : t('Link')}
         </button>
         <button
           onClick={() => { setOpen(false); setError(null); }}
           disabled={busy}
           className="text-xs text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
         >
-          Cancel
+          {t('Cancel')}
         </button>
       </div>
       {error && <p className="text-xs text-red-600 dark:text-red-400">{error}</p>}
@@ -865,35 +944,38 @@ function ManualEditionForm({ bookId, ownedFormats, onAdded }) {
   );
 }
 
-function EditionRow({ edition, bookId, onChange, onReplace }) {
-  const [confirming, setConfirming] = useState(false);
-  const [deleteFile, setDeleteFile] = useState(false);
+function EditionRow({ edition, bookId, onChange, onReplace, readOnly = false }) {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(null);
+  // Only the path editor's own error: it is about the path just typed.
+  const [pathError, setPathError] = useState(null);
   const [editingPath, setEditingPath] = useState(false);
   const [pathDraft, setPathDraft] = useState(edition.file_path || '');
+  const label = FORMAT_LABELS[edition.format] || edition.format;
 
-  async function remove() {
+  // Remove forgets the edition and leaves the file; Delete file also
+  // deletes it from disk. Both ask first.
+  async function remove(deleteFile) {
+    const ok = await confirmAction(deleteFile
+      ? {
+          title: t('Delete this {format} file?', { format: label.toLowerCase() }),
+          body: t('The file is deleted (to the recycle bin if one is set up) and Bindarr stops tracking it. If the format is still wanted, Bindarr looks for it again.'),
+          detail: edition.file_path || '',
+          action: t('Delete file'),
+        }
+      : {
+          title: t('Remove this {format} edition?', { format: label.toLowerCase() }),
+          body: t('Bindarr stops tracking it. The file stays on disk. If the format is still wanted, Bindarr looks for it again.'),
+          detail: edition.file_path || '',
+          action: t('Remove edition'),
+        });
+    if (!ok) return;
     setBusy(true);
-    setError(null);
     try {
-      const r = await fetch(
-        `/api/books/${bookId}/editions/${edition.id}?delete_file=${deleteFile}`,
-        { method: 'DELETE' },
-      );
-      if (!r.ok) {
-        let detail = '';
-        try {
-          const body = await r.json();
-          if (body && typeof body.detail === 'string') detail = body.detail;
-        } catch {}
-        throw new Error(detail || `${r.status} ${r.statusText}`);
-      }
-      setConfirming(false);
-      setDeleteFile(false);
+      await del(`/books/${bookId}/editions/${edition.id}?delete_file=${deleteFile}`);
+      toast(deleteFile ? t('File deleted.') : t('Edition removed.'));
       await onChange?.();
     } catch (e) {
-      setError(e.message);
+      toastError(e);
     } finally {
       setBusy(false);
     }
@@ -901,15 +983,16 @@ function EditionRow({ edition, bookId, onChange, onReplace }) {
 
   async function savePath() {
     setBusy(true);
-    setError(null);
+    setPathError(null);
     try {
       await patchJSON(`/books/${bookId}/editions/${edition.id}`, {
         file_path: pathDraft,
       });
       setEditingPath(false);
+      toast(t('Path saved.'));
       await onChange?.();
     } catch (e) {
-      setError(e.message);
+      setPathError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -920,35 +1003,36 @@ function EditionRow({ edition, bookId, onChange, onReplace }) {
     // commits via POST. Skips the prompt entirely when the file is
     // already at its canonical position (no move needed).
     setBusy(true);
-    setError(null);
     try {
       const preview = await getJSON(
         `/books/${bookId}/editions/${edition.id}/rename-preview`,
       );
       if (!preview?.would_rename) {
-        setError('Already at canonical path.');
-        setTimeout(() => setError(null), 2000);
+        toast.info(t('This file is already where your folder settings put it.'));
         return;
       }
-      const ok = window.confirm(
-        `Move file?\n\nFrom: ${preview.from}\nTo:   ${preview.to}\n\n${
-          preview.target_exists
-            ? '⚠ A different file already exists at the target. The rename will refuse.'
-            : ''
-        }`,
-      );
+      const ok = await confirmAction({
+        title: t('Move this file?'),
+        body: preview.target_exists
+          ? t('A different file is already at the new place, so Bindarr will refuse to move it.')
+          : t('The file moves to the place your folder settings give it.'),
+        detail: t('From: {from}\nTo:   {to}', { from: preview.from, to: preview.to }),
+        action: t('Move file'),
+        danger: false,
+      });
       if (!ok) return;
       const result = await postJSON(
         `/books/${bookId}/editions/${edition.id}/rename`,
         {},
       );
       if (result?.renamed === false) {
-        setError('Already at canonical path.');
-        setTimeout(() => setError(null), 2000);
+        toast.info(t('This file is already where your folder settings put it.'));
+      } else {
+        toast(t('File moved.'));
       }
       await onChange?.();
     } catch (e) {
-      setError(e.message);
+      toastError(e);
     } finally {
       setBusy(false);
     }
@@ -960,10 +1044,10 @@ function EditionRow({ edition, bookId, onChange, onReplace }) {
         {FORMAT_LABELS[edition.format] || edition.format}
         {edition.file_present === false && (
           <span
-            className="ml-2 text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded-sm bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-200"
-            title="Edition row points at a path that's no longer on disk — file moved, renamed, or deleted outside Bindarr"
+            className="ml-2 text-xs uppercase tracking-wide px-1.5 py-0.5 rounded-sm bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-200"
+            title={t('Edition row points at a path that’s no longer on disk — file moved, renamed, or deleted outside Bindarr')}
           >
-            Missing
+            {t('Missing')}
           </span>
         )}
       </td>
@@ -974,9 +1058,9 @@ function EditionRow({ edition, bookId, onChange, onReplace }) {
         {edition.size_bytes ? formatBytes(edition.size_bytes) : '—'}
       </td>
       <td className="px-3 py-2 text-xs text-zinc-500 dark:text-zinc-400 whitespace-nowrap">
-        {edition.source || 'manual'}
+        {edition.source || t('manual')}
         {edition.download_client && (
-          <span className="ml-1 text-zinc-400 dark:text-zinc-500">
+          <span className="ml-1 text-zinc-500 dark:text-zinc-400">
             · {edition.download_client}
           </span>
         )}
@@ -996,105 +1080,97 @@ function EditionRow({ edition, bookId, onChange, onReplace }) {
                 if (e.key === 'Escape') {
                   setEditingPath(false);
                   setPathDraft(edition.file_path || '');
-                  setError(null);
+                  setPathError(null);
                 }
               }}
               placeholder="/absolute/path/to/file"
+              aria-label={t('Path on disk')}
               className="flex-1 min-w-0 px-2 py-0.5 rounded-sm font-mono text-xs bg-white border border-zinc-300 text-zinc-900 focus:outline-hidden focus:border-teal-600 dark:bg-zinc-950 dark:border-zinc-700 dark:text-zinc-100 dark:focus:border-teal-400"
             />
             <button
               onClick={savePath}
               disabled={busy || pathDraft === edition.file_path}
-              className="text-[10px] px-1.5 py-0.5 rounded-sm bg-teal-600 text-white hover:bg-teal-700 disabled:opacity-40"
+              className="text-xs px-1.5 py-0.5 rounded-sm bg-teal-600 text-white hover:bg-teal-700 disabled:opacity-40"
             >
-              {busy ? '…' : 'Save'}
+              {busy ? '…' : t('Save')}
             </button>
             <button
               onClick={() => {
                 setEditingPath(false);
                 setPathDraft(edition.file_path || '');
-                setError(null);
+                setPathError(null);
               }}
               disabled={busy}
-              className="text-[10px] text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
+              className="text-xs text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
             >
-              Cancel
+              {t('Cancel')}
             </button>
-            {error && (
-              <span className="text-[10px] text-red-600 dark:text-red-400 truncate" title={error}>{error}</span>
+            {pathError && (
+              <span className="text-xs text-red-600 dark:text-red-400 truncate" title={pathError}>{pathError}</span>
             )}
           </div>
         ) : (
           <div className="flex items-center gap-2 group/path">
             <div className="flex-1 min-w-0">
-              <CopyPath value={edition.file_path} />
+              {readOnly ? (
+                <span className="block truncate font-mono text-xs text-zinc-700 dark:text-zinc-300" title={edition.file_name || undefined}>
+                  {edition.file_name || '—'}
+                </span>
+              ) : (
+                <CopyPath value={edition.file_path} />
+              )}
             </div>
+            {!readOnly && (
             <button
               onClick={() => setEditingPath(true)}
-              title="Edit the on-disk path for this edition"
-              className="text-[10px] text-zinc-500 hover:text-teal-700 dark:text-zinc-400 dark:hover:text-teal-300 opacity-0 group-hover/path:opacity-100 transition"
+              title={t('Edit the on-disk path for this edition')}
+              className="text-xs text-zinc-500 hover:text-teal-700 dark:text-zinc-400 dark:hover:text-teal-300 opacity-0 group-hover/path:opacity-100 focus:opacity-100 transition"
             >
-              Edit
+              {t('Edit')}
             </button>
-          </div>
-        )}
-      </td>
-      <td className="px-3 py-2 text-right whitespace-nowrap">
-        {!confirming ? (
-          <div className="flex items-center gap-2 justify-end">
-            {onReplace && (
-              <button
-                onClick={onReplace}
-                title="Find a better release for this format — picking one re-uses the existing edition row in place"
-                className="text-xs text-teal-700 hover:text-teal-600 dark:text-teal-400 dark:hover:text-teal-300"
-              >
-                Replace
-              </button>
             )}
-            <button
-              onClick={renameToTemplate}
-              disabled={busy || edition.file_present === false}
-              title={edition.file_present === false ? 'Cannot rename — file is missing on disk' : 'Move this edition\'s file to the canonical library path'}
-              className="text-xs text-zinc-500 hover:text-teal-700 disabled:opacity-40 dark:text-zinc-400 dark:hover:text-teal-300"
-            >
-              {busy ? '…' : 'Rename'}
-            </button>
-            <button
-              onClick={() => setConfirming(true)}
-              className="text-xs text-zinc-500 hover:text-red-600 dark:text-zinc-400 dark:hover:text-red-400"
-            >
-              Remove
-            </button>
-          </div>
-        ) : (
-          <div className="flex items-center gap-2 justify-end">
-            <label className="flex items-center gap-1 text-xs text-zinc-700 dark:text-zinc-300">
-              <input
-                type="checkbox"
-                checked={deleteFile}
-                onChange={(e) => setDeleteFile(e.target.checked)}
-                className="accent-red-600 dark:accent-red-400"
-              />
-              Delete file
-            </label>
-            <button
-              onClick={remove}
-              disabled={busy}
-              className="text-xs px-2 py-1 rounded-sm bg-red-600 text-white hover:bg-red-700 disabled:opacity-50"
-            >
-              {busy ? 'Removing…' : 'Confirm'}
-            </button>
-            <button
-              onClick={() => { setConfirming(false); setDeleteFile(false); setError(null); }}
-              disabled={busy}
-              className="text-xs text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
-            >
-              Cancel
-            </button>
-            {error && <span className="text-xs text-red-600 dark:text-red-400">{error}</span>}
           </div>
         )}
       </td>
+      {!readOnly && (
+      <td className="px-3 py-2 text-right whitespace-nowrap">
+        <div className="flex items-center gap-2 justify-end">
+          {onReplace && (
+            <button
+              onClick={onReplace}
+              title={t('Find a better release for this format — picking one re-uses the existing edition row in place')}
+              className="text-xs text-teal-700 hover:text-teal-600 dark:text-teal-400 dark:hover:text-teal-300"
+            >
+              {t('Replace')}
+            </button>
+          )}
+          <button
+            onClick={renameToTemplate}
+            disabled={busy || edition.file_present === false}
+            title={edition.file_present === false ? t('Can’t move it: the file is missing on disk') : t('Move this file to the place your folder settings give it')}
+            className="text-xs text-zinc-500 hover:text-teal-700 disabled:opacity-40 dark:text-zinc-400 dark:hover:text-teal-300"
+          >
+            {busy ? '…' : t('Rename')}
+          </button>
+          <button
+            onClick={() => remove(false)}
+            disabled={busy}
+            className="text-xs text-zinc-500 hover:text-red-600 disabled:opacity-40 dark:text-zinc-400 dark:hover:text-red-400"
+          >
+            {t('Remove')}
+          </button>
+          {edition.file_present !== false && (
+            <button
+              onClick={() => remove(true)}
+              disabled={busy}
+              className="text-xs text-zinc-500 hover:text-red-600 disabled:opacity-40 dark:text-zinc-400 dark:hover:text-red-400"
+            >
+              {t('Delete file')}
+            </button>
+            )}
+        </div>
+      </td>
+      )}
     </tr>
   );
 }
@@ -1103,20 +1179,20 @@ function EditionRow({ edition, bookId, onChange, onReplace }) {
 // Pieces below mirror what the drawer renders, slightly retuned for the
 // wider full-page layout.
 
-function BookMetadataBlock({ book, onPatch }) {
+function BookMetadataBlock({ book, onPatch, readOnly = false }) {
   const rows = [];
   if (book.published_date) {
-    rows.push(['Published', formatPublishedDate(book.published_date)]);
+    rows.push([t('Published'), formatPublishedDate(book.published_date)]);
   }
-  if (book.publisher) rows.push(['Publisher', book.publisher]);
+  if (book.publisher) rows.push([t('Publisher'), book.publisher]);
   if (book.language) {
     const friendly = LANGUAGE_NAMES[book.language];
     rows.push([
-      'Language',
+      t('Language'),
       friendly ? (
         <>
           {friendly}
-          <span className="ml-1.5 font-mono text-xs text-zinc-400 dark:text-zinc-500">
+          <span className="ml-1.5 font-mono text-xs text-zinc-500 dark:text-zinc-400">
             {book.language}
           </span>
         </>
@@ -1125,8 +1201,8 @@ function BookMetadataBlock({ book, onPatch }) {
       ),
     ]);
   }
-  if (book.page_count) rows.push(['Pages', book.page_count.toLocaleString()]);
-  if (book.isbn13) rows.push(['ISBN', <span className="font-mono text-xs">{book.isbn13}</span>]);
+  if (book.page_count) rows.push([t('Pages'), book.page_count.toLocaleString()]);
+  if (book.isbn13) rows.push([t('ISBN'), <span className="font-mono text-xs">{book.isbn13}</span>]);
 
   // Always render the description editor — even when description is
   // null, the operator might want to add one.
@@ -1144,15 +1220,25 @@ function BookMetadataBlock({ book, onPatch }) {
           ))}
         </dl>
       )}
-      <DescriptionEditor
-        value={book.description || ''}
-        onSave={(next) => onPatch({ description: next })}
-      />
-      <FieldLocksEditor
-        locks={book.field_locks || []}
-        onSave={(next) => onPatch({ field_locks: next })}
-      />
-      <AudnexusLinker book={book} />
+      {readOnly ? (
+        book.description && (
+          <p className="text-sm text-zinc-700 dark:text-zinc-300 whitespace-pre-line">
+            {book.description}
+          </p>
+        )
+      ) : (
+        <>
+          <DescriptionEditor
+            value={book.description || ''}
+            onSave={(next) => onPatch({ description: next })}
+          />
+          <FieldLocksEditor
+            locks={book.field_locks || []}
+            onSave={(next) => onPatch({ field_locks: next })}
+          />
+          <AudnexusLinker book={book} />
+        </>
+      )}
     </div>
   );
 }
@@ -1179,7 +1265,8 @@ function AudnexusLinker({ book }) {
       // Page reload to pick up the freshly-rescanned metadata.
       window.location.reload();
     } catch (e) {
-      setError(e.message);
+      // Usually about the ASIN just typed, so it stays next to the field.
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -1191,7 +1278,7 @@ function AudnexusLinker({ book }) {
         onClick={() => setOpen(true)}
         className="text-xs text-teal-700 hover:text-teal-600 dark:text-teal-400 dark:hover:text-teal-300"
       >
-        {linked ? 'Re-link Audnexus ASIN' : 'Link to Audnexus by ASIN'}
+        {linked ? t('Re-link Audnexus ASIN') : t('Link to Audnexus by ASIN')}
       </button>
     );
   }
@@ -1199,9 +1286,7 @@ function AudnexusLinker({ book }) {
   return (
     <div className="space-y-1">
       <p className="text-xs text-zinc-500 dark:text-zinc-400">
-        Audnexus indexes Audible's catalog and ships rich audiobook metadata
-        (chapters, narrators, runtime). Paste an Audible ASIN — it starts with
-        B and shows up in the Audible URL.
+        {t('Audnexus indexes Audible’s catalog and ships rich audiobook metadata (chapters, narrators, runtime). Paste an Audible ASIN — it starts with B and shows up in the Audible URL.')}
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <input
@@ -1209,6 +1294,7 @@ function AudnexusLinker({ book }) {
           value={asin}
           onChange={(e) => setAsin(e.target.value)}
           placeholder="B0XXXXXXXX"
+          aria-label={t('Audible ASIN')}
           className="px-2 py-1 rounded-sm border border-zinc-300 bg-white text-sm font-mono text-zinc-900 placeholder-zinc-400 focus:outline-hidden focus:border-teal-600 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
         />
         <button
@@ -1216,30 +1302,30 @@ function AudnexusLinker({ book }) {
           disabled={busy || !asin.trim()}
           className="text-xs px-3 py-1 rounded-sm bg-teal-600 text-white hover:bg-teal-700 disabled:opacity-40"
         >
-          {busy ? 'Linking…' : 'Link + rescan'}
+          {busy ? t('Linking…') : t('Link and rescan')}
         </button>
         <button
           onClick={() => { setOpen(false); setError(null); setAsin(''); }}
           disabled={busy}
           className="text-xs text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
         >
-          Cancel
+          {t('Cancel')}
         </button>
       </div>
-      {error && <p className="text-xs text-red-600 dark:text-red-400">✗ {error}</p>}
+      {error && <p className="text-xs text-red-600 dark:text-red-400">{error}</p>}
     </div>
   );
 }
 
 const LOCKABLE_FIELDS = [
-  ['cover_url', 'Cover URL'],
-  ['description', 'Description'],
-  ['title', 'Title'],
-  ['isbn13', 'ISBN'],
-  ['language', 'Language'],
-  ['page_count', 'Pages'],
-  ['publisher', 'Publisher'],
-  ['published_date', 'Published date'],
+  ['cover_url', N('Cover URL')],
+  ['description', N('Description')],
+  ['title', N('Title')],
+  ['isbn13', N('ISBN')],
+  ['language', N('Language')],
+  ['page_count', N('Pages')],
+  ['publisher', N('Publisher')],
+  ['published_date', N('Published date')],
 ];
 
 function FieldLocksEditor({ locks, onSave }) {
@@ -1263,19 +1349,17 @@ function FieldLocksEditor({ locks, onSave }) {
         onClick={() => setOpen((v) => !v)}
         className="text-xs text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
       >
-        {open ? '▾' : '▸'} Field locks
+        {open ? '▾' : '▸'} {t('Field locks')}
         {locks.length > 0 && (
           <span className="ml-2 text-teal-700 dark:text-teal-400">
-            🔒 {locks.length} locked
+            <Lock size={12} className="inline-block shrink-0 align-[-2px]" aria-hidden="true" /> {tp(locks.length, '{n} locked', '{n} locked')}
           </span>
         )}
       </button>
       {open && (
         <div className="mt-2 space-y-1">
           <p className="text-xs text-zinc-500 dark:text-zinc-400">
-            Locked fields aren't overwritten by the daily rescan loop. Useful
-            after manually correcting a title or pasting a better description —
-            the operator's edit wins until unlocked.
+            {t('Locked fields aren’t overwritten by the daily rescan loop. Useful after manually correcting a title or pasting a better description — the operator’s edit wins until unlocked.')}
           </p>
           <div className="grid grid-cols-2 gap-1">
             {LOCKABLE_FIELDS.map(([field, label]) => (
@@ -1289,7 +1373,7 @@ function FieldLocksEditor({ locks, onSave }) {
                   onChange={() => toggle(field)}
                   className="accent-teal-600 dark:accent-teal-400"
                 />
-                {lockSet.has(field) ? '🔒' : '🔓'} {label}
+                {lockSet.has(field) ? <Lock size={12} className="inline-block shrink-0 align-[-2px]" aria-hidden="true" /> : <LockOpen size={12} className="inline-block shrink-0 align-[-2px]" aria-hidden="true" />} {t(label)}
               </label>
             ))}
           </div>
@@ -1314,8 +1398,10 @@ function DescriptionEditor({ value, onSave }) {
   async function commit(next) {
     setBusy(true);
     try {
-      await onSave(next);
-      setEditing(false);
+      if ((await onSave(next)) !== false) {
+        setEditing(false);
+        toast(next ? t('Description saved.') : t('Description cleared. The next rescan fills it in again.'));
+      }
     } finally {
       setBusy(false);
     }
@@ -1328,7 +1414,7 @@ function DescriptionEditor({ value, onSave }) {
           onClick={() => setEditing(true)}
           className="text-xs text-teal-700 hover:text-teal-600 dark:text-teal-400 dark:hover:text-teal-300"
         >
-          + Add description
+          {t('+ Add description')}
         </button>
       );
     }
@@ -1341,7 +1427,7 @@ function DescriptionEditor({ value, onSave }) {
           onClick={() => setEditing(true)}
           className="mt-1 text-xs text-zinc-500 hover:text-teal-700 dark:text-zinc-400 dark:hover:text-teal-300 opacity-0 group-hover:opacity-100 transition"
         >
-          Edit description
+          {t('Edit description')}
         </button>
       </div>
     );
@@ -1354,7 +1440,8 @@ function DescriptionEditor({ value, onSave }) {
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
         rows={6}
-        placeholder="Provider blurb missing? Paste your own here…"
+        placeholder={t('Provider blurb missing? Paste your own here…')}
+        aria-label={t('Description')}
         className="w-full px-3 py-2 rounded-md bg-white border border-zinc-300 text-zinc-900 placeholder-zinc-400 text-sm focus:outline-hidden focus:border-teal-600 dark:bg-zinc-950 dark:border-zinc-700 dark:placeholder-zinc-500 dark:text-zinc-100 dark:focus:border-teal-400"
       />
       <div className="flex gap-2 items-center flex-wrap">
@@ -1363,16 +1450,16 @@ function DescriptionEditor({ value, onSave }) {
           disabled={busy || draft === value}
           className="text-xs px-3 py-1 rounded-sm bg-teal-600 text-white hover:bg-teal-700 disabled:opacity-40 dark:bg-teal-500 dark:hover:bg-teal-400 dark:text-zinc-950"
         >
-          {busy ? 'Saving…' : 'Save'}
+          {busy ? t('Saving…') : t('Save')}
         </button>
         {value && (
           <button
             onClick={() => commit('')}
             disabled={busy}
-            title="Clear override — rescan loop will refill from the provider"
+            title={t('Clear override — rescan loop will refill from the provider')}
             className="text-xs px-3 py-1 text-zinc-500 hover:text-red-600 disabled:opacity-50 dark:text-zinc-400 dark:hover:text-red-400"
           >
-            Clear
+            {t('Clear')}
           </button>
         )}
         <button
@@ -1380,7 +1467,7 @@ function DescriptionEditor({ value, onSave }) {
           disabled={busy}
           className="text-xs px-3 py-1 text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
         >
-          Cancel
+          {t('Cancel')}
         </button>
       </div>
     </div>
@@ -1431,13 +1518,13 @@ function FormatBadge({ label, want, have }) {
     ? 'bg-teal-100 text-teal-800 dark:bg-teal-900/50 dark:text-teal-300'
     : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300';
   return (
-    <span className={`text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded-sm ${cls}`}>
-      {label} {have ? '✓' : '·'}
+    <span className={`text-xs uppercase tracking-wide px-1.5 py-0.5 rounded-sm ${cls}`}>
+      {label} {have ? <Check size={12} className="inline-block shrink-0 align-[-2px]" role="img" aria-label={t('acquired')} /> : '·'}
     </span>
   );
 }
 
-function SeriesEditor({ book, onChange, onError }) {
+function SeriesEditor({ book, onChange }) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(book.series_name || '');
   const [position, setPosition] = useState(
@@ -1462,10 +1549,11 @@ function SeriesEditor({ book, onChange, onError }) {
         patch.clear_series = true;
       }
       const next = await patchJSON(`/books/${book.id}`, patch);
+      toast(patch.clear_series ? t('Taken out of its series.') : t('Series saved.'));
       onChange?.(next);
       setEditing(false);
     } catch (e) {
-      onError?.(e.message);
+      toastError(e);
     } finally {
       setSaving(false);
     }
@@ -1475,9 +1563,10 @@ function SeriesEditor({ book, onChange, onError }) {
     setSaving(true);
     try {
       const next = await patchJSON(`/books/${book.id}`, { clear_series: true });
+      toast(t('Taken out of its series.'));
       onChange?.(next);
     } catch (e) {
-      onError?.(e.message);
+      toastError(e);
     } finally {
       setSaving(false);
     }
@@ -1487,7 +1576,7 @@ function SeriesEditor({ book, onChange, onError }) {
     return (
       <div className="flex items-center gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
         <span className="text-sm text-zinc-700 dark:text-zinc-300">
-          Series:{' '}
+          {t('Series:')}{' '}
           <Link to={`/series/${book.series_id}`} className="text-teal-700 hover:text-teal-600 dark:text-teal-400 dark:hover:text-teal-300">
             {book.series_name}
           </Link>
@@ -1501,14 +1590,14 @@ function SeriesEditor({ book, onChange, onError }) {
           onClick={() => setEditing(true)}
           className="text-xs text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
         >
-          Edit
+          {t('Edit')}
         </button>
         <button
           onClick={clearSeries}
           disabled={saving}
           className="text-xs text-zinc-500 hover:text-red-600 dark:text-zinc-400 dark:hover:text-red-400"
         >
-          Remove
+          {t('Remove')}
         </button>
       </div>
     );
@@ -1521,7 +1610,7 @@ function SeriesEditor({ book, onChange, onError }) {
           onClick={() => setEditing(true)}
           className="text-xs text-teal-700 hover:text-teal-600 dark:text-teal-400 dark:hover:text-teal-300"
         >
-          + Add to series
+          {t('+ Add to series')}
         </button>
       </div>
     );
@@ -1530,13 +1619,14 @@ function SeriesEditor({ book, onChange, onError }) {
   return (
     <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-2">
       <div className="text-xs text-zinc-500 dark:text-zinc-400">
-        Series for {book.author}. A new series is created if the name doesn't exist.
+        {t('Series for {author}. A new series is created if the name doesn’t exist.', { author: book.author })}
       </div>
       <div className="flex gap-2">
         <input
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder="Series name"
+          placeholder={t('Series name')}
+          aria-label={t('Series name')}
           className="flex-1 px-3 py-1.5 rounded-md bg-white border border-zinc-300 text-sm text-zinc-900 placeholder-zinc-400 focus:outline-hidden focus:border-teal-600 dark:bg-zinc-950 dark:border-zinc-700 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-teal-400"
         />
         <input
@@ -1545,6 +1635,7 @@ function SeriesEditor({ book, onChange, onError }) {
           value={position}
           onChange={(e) => setPosition(e.target.value)}
           placeholder="#"
+          aria-label={t('Number in the series')}
           className="w-20 px-2 py-1.5 rounded-md bg-white border border-zinc-300 text-sm text-zinc-900 placeholder-zinc-400 focus:outline-hidden focus:border-teal-600 dark:bg-zinc-950 dark:border-zinc-700 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-teal-400"
         />
         <button
@@ -1552,13 +1643,13 @@ function SeriesEditor({ book, onChange, onError }) {
           disabled={saving}
           className="px-3 py-1.5 rounded-md text-sm font-medium bg-teal-600 text-white hover:bg-teal-700 disabled:opacity-40 dark:bg-teal-500 dark:hover:bg-teal-400 dark:text-zinc-950"
         >
-          {saving ? 'Saving…' : 'Save'}
+          {saving ? t('Saving…') : t('Save')}
         </button>
         <button
           onClick={() => setEditing(false)}
           className="px-3 py-1.5 rounded-md text-sm text-zinc-600 border border-zinc-300 hover:bg-zinc-50 dark:text-zinc-300 dark:border-zinc-700 dark:hover:bg-zinc-800"
         >
-          Cancel
+          {t('Cancel')}
         </button>
       </div>
     </div>
@@ -1580,9 +1671,11 @@ function ReleasesTable({ bookId, pathPrefix, releases }) {
         protocol: release.protocol,
       });
       setGrabState((s) => ({ ...s, [release.guid]: { status: 'sent' } }));
+      toast(t('Sent to the download client.'));
     } catch (e) {
-      const url = release.magnet_url || release.download_url;
-      setGrabState((s) => ({ ...s, [release.guid]: { status: 'failed', error: e.message, url } }));
+      // The reason is a toast; the row offers Try again and the link itself.
+      toastError(e);
+      setGrabState((s) => ({ ...s, [release.guid]: { status: 'failed' } }));
     }
   }
 
@@ -1611,12 +1704,12 @@ function ReleasesTable({ bookId, pathPrefix, releases }) {
                 onClick={() => setIndexerFilter(active ? null : name)}
                 className={`text-xs px-2.5 py-1 rounded-full border transition ${
                   active
-                    ? 'bg-teal-600 text-white border-teal-600 dark:bg-teal-500 dark:border-teal-500'
+                    ? 'bg-teal-600 text-white border-teal-600 dark:bg-teal-600 dark:border-teal-500'
                     : 'border-zinc-300 text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800'
                 }`}
               >
-                {name}
-                <span className="ml-1 opacity-70 tabular-nums">{indexerCounts[name]}</span>
+                {name === '(unknown)' ? t('(unknown)') : name}
+                <span className="ml-1 tabular-nums">{indexerCounts[name]}</span>
               </button>
             );
           })}
@@ -1625,7 +1718,7 @@ function ReleasesTable({ bookId, pathPrefix, releases }) {
               onClick={() => setIndexerFilter(null)}
               className="text-xs px-2.5 py-1 text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
             >
-              Clear
+              {t('Clear')}
             </button>
           )}
         </div>
@@ -1634,10 +1727,10 @@ function ReleasesTable({ bookId, pathPrefix, releases }) {
       <table className="min-w-full text-sm">
         <thead className="bg-zinc-50 text-xs uppercase tracking-wider text-zinc-500 dark:bg-zinc-800/60 dark:text-zinc-400">
           <tr>
-            <th className="px-3 py-2 text-left">Release</th>
-            <th className="px-3 py-2 text-right">Size</th>
-            <th className="px-3 py-2 text-right">Seeders</th>
-            <th className="px-3 py-2 text-right">Age</th>
+            <th className="px-3 py-2 text-left">{t('Release')}</th>
+            <th className="px-3 py-2 text-right">{t('Size')}</th>
+            <th className="px-3 py-2 text-right">{t('Seeders')}</th>
+            <th className="px-3 py-2 text-right">{t('Age')}</th>
             <th className="px-3 py-2"></th>
           </tr>
         </thead>
@@ -1667,29 +1760,30 @@ function ReleasesTable({ bookId, pathPrefix, releases }) {
 
 function GrabCell({ release, state, onGrab }) {
   const href = release.magnet_url || release.download_url;
-  if (!href) return <span className="text-xs text-zinc-400">—</span>;
+  if (!href) return <span className="text-xs text-zinc-500 dark:text-zinc-400">—</span>;
 
   if (state?.status === 'sent') {
-    return <span className="text-xs text-teal-700 dark:text-teal-400">✓ Sent</span>;
+    return <span className="inline-flex items-center gap-1 text-xs text-teal-700 dark:text-teal-400"><Check size={12} className="inline-block shrink-0 align-[-2px]" aria-hidden="true" /> {t('Sent')}</span>;
   }
 
   if (state?.status === 'failed') {
     return (
       <div className="flex items-center gap-2 justify-end">
-        <span title={state.error} className="text-xs text-red-600 dark:text-red-400">
-          ✗ {trimError(state.error)}
-        </span>
-        {state.url && (
-          <a
-            href={state.url}
-            target="_blank"
-            rel="noreferrer"
-            className="text-xs underline text-zinc-500 dark:text-zinc-400"
-            title="Open magnet/URL manually as a fallback"
-          >
-            open
-          </a>
-        )}
+        <button
+          onClick={onGrab}
+          className="text-xs px-2 py-1 rounded-sm border border-zinc-300 text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
+        >
+          {t('Try again')}
+        </button>
+        <a
+          href={href}
+          target="_blank"
+          rel="noreferrer"
+          className="text-xs underline text-zinc-500 dark:text-zinc-400"
+          title={t('Open the magnet or download link yourself')}
+        >
+          {t('Open link')}
+        </a>
       </div>
     );
   }
@@ -1700,15 +1794,11 @@ function GrabCell({ release, state, onGrab }) {
       disabled={state?.status === 'grabbing'}
       className="text-xs px-2 py-1 rounded-sm border border-teal-600 text-teal-700 hover:bg-teal-50 disabled:opacity-50 dark:border-teal-400 dark:text-teal-400 dark:hover:bg-teal-950"
     >
-      {state?.status === 'grabbing' ? 'Sending…' : 'Grab'}
+      {state?.status === 'grabbing' ? t('Sending…') : t('Grab')}
     </button>
   );
 }
 
-function trimError(msg) {
-  if (!msg) return 'failed';
-  return msg.length > 60 ? msg.slice(0, 57) + '…' : msg;
-}
 
 function formatSize(bytes) {
   if (!bytes) return '—';
@@ -1727,8 +1817,8 @@ function ageDays(iso) {
   const ms = Date.now() - new Date(iso).getTime();
   if (Number.isNaN(ms)) return '—';
   const d = Math.floor(ms / (1000 * 60 * 60 * 24));
-  if (d < 1) return 'today';
-  if (d < 30) return `${d}d`;
-  if (d < 365) return `${Math.floor(d / 30)}mo`;
-  return `${Math.floor(d / 365)}y`;
+  if (d < 1) return t('today');
+  if (d < 30) return t('{n}d', { n: d });
+  if (d < 365) return t('{n}mo', { n: Math.floor(d / 30) });
+  return t('{n}y', { n: Math.floor(d / 365) });
 }

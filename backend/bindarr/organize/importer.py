@@ -5,7 +5,8 @@ Templates default to one folder per book, the layout Audiobookshelf reads:
   ebook:     {author}/{book_folder}/{title}{ext}
   audiobook: {author}/audiobooks/{book_folder}              (folder)
   comic:     {author}/comics/{series_prefix}{title}{ext}
-  magazine:  {author}/magazines/{series_prefix}{title}{ext}
+  magazine:  Magazines/{series}/{title}{ext}          (Kavita: one folder per title)
+  manga:     Manga/{series}/{title}{ext}              (Kavita: "One Piece Vol. 01")
 
 Each per-format template is operator-overridable via
 `runtime_config["path_template_<kind>"]`. Bad templates fall back to
@@ -26,14 +27,14 @@ Available placeholders:
                       Contains its own "/" so a series is one folder.
   {ext}               File extension including dot ("", ".epub", …);
                       empty for audiobook-folder destinations.
-  {format}            "ebook" / "audiobook" / "comic" / "magazine"
+  {format}            "ebook" / "audiobook" / "comic" / "magazine" / "manga"
 """
 
 from dataclasses import dataclass
+import os
 from pathlib import Path
 
 from .. import runtime_config
-from ..config import settings
 from ..models import Book, Edition, MediaFormat
 
 
@@ -50,7 +51,10 @@ DEFAULT_TEMPLATES = {
     MediaFormat.EBOOK: "{author}/{book_folder}/{title}{ext}",
     MediaFormat.AUDIOBOOK: "{author}/audiobooks/{book_folder}",
     MediaFormat.COMIC: "{author}/comics/{series_prefix}{title}{ext}",
-    MediaFormat.MAGAZINE: "{author}/magazines/{series_prefix}{title}{ext}",
+    # One folder per magazine title (an issue not in a title goes straight
+    # into Magazines/), one per manga series: the layout Kavita reads.
+    MediaFormat.MAGAZINE: "Magazines/{series}/{title}{ext}",
+    MediaFormat.MANGA: "Manga/{series}/{title}{ext}",
 }
 
 
@@ -126,14 +130,27 @@ def render_relative(book: Book, edition: Edition, source_suffix: str | None = No
     # (slashes/backslashes stripped) so split-on-/ recovers exactly the
     # template's own path-separator slashes. Empty segments collapse so
     # a missing-series book doesn't leave a "//" in its path.
-    parts = [seg.strip() for seg in rendered.split("/")]
+    parts = [_segment(seg.strip()) for seg in rendered.split("/")]
     parts = [seg for seg in parts if seg]
     return Path(*parts) if parts else Path(_safe(rendered) or "untitled")
 
 
-def render_path(book: Book, edition: Edition, source_suffix: str | None = None) -> Path:
-    """Absolute on-disk destination under library_dir."""
-    return settings.library_dir / render_relative(book, edition, source_suffix)
+def render_path(book: Book, edition: Edition, source_suffix: str | None = None,
+                base: Path | None = None) -> Path:
+    """Absolute on-disk destination: under `base` (rename keeps a file in
+    its own library folder), else the library folder this book's new files
+    go to (services/library_folders.target_for)."""
+    if base is None:
+        from ..services import library_folders
+
+        base = library_folders.target_dir(book, edition.format)
+    dest = Path(base) / render_relative(book, edition, source_suffix)
+    # Belt and braces after _safe: the destination is strictly inside base.
+    root = os.path.abspath(base)
+    full = os.path.abspath(dest)
+    if os.path.commonpath([root, full]) != root or full == root:
+        raise OutsideLibrary(f"{dest} is not inside the library folder {base}")
+    return dest
 
 
 def plan_import(source: Path, book: Book, edition: Edition) -> ImportPlan:
@@ -151,9 +168,32 @@ class _DefaultBlank(dict):
         return ""
 
 
+# Names Windows keeps for devices: a file called CON.epub can't be made there.
+_WINDOWS_DEVICES = frozenset(
+    {"con", "prn", "aux", "nul"} | {f"com{i}" for i in range(1, 10)} | {f"lpt{i}" for i in range(1, 10)}
+)
+
+
 def _safe(value: str) -> str:
     # Strips path-separator chars (/ \) plus the cross-platform unsafe
     # set. Each placeholder value passes through this before format,
     # so a "AC/DC"-style author name can't smuggle a path separator
     # into a segment that's supposed to be a single component.
-    return "".join(c for c in value if c not in '<>:"/\\|?*').strip()
+    # Control characters (NUL included) go too, and a value that is only
+    # dots ("..", from someone else's metadata or reading list) becomes "_":
+    # it can never climb out of the library folder.
+    out = "".join(c for c in value if c not in '<>:"/\\|?*' and ord(c) >= 32).strip()
+    return _segment(out)
+
+
+def _segment(seg: str) -> str:
+    """One path segment that stays where it is put."""
+    if seg and set(seg) == {"."}:
+        return "_"
+    if os.name == "nt" and seg.split(".")[0].lower() in _WINDOWS_DEVICES:
+        return seg + "_"
+    return seg
+
+
+class OutsideLibrary(ValueError):
+    """A rendered path that would leave its library folder; never used."""

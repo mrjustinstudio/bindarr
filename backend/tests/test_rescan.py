@@ -469,9 +469,39 @@ async def test_google_books_gets_its_key_for_one_book_too(monkeypatch):
     client = httpx.AsyncClient
     monkeypatch.setattr(gb.httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(answer), **kw))
     key = ["made-up"]
-    monkeypatch.setattr(gb.runtime_config, "get_with_fallback", lambda name: key[0])
+    from bindarr import runtime_config as _rc
+
+    monkeypatch.setattr(_rc, "get_with_fallback", lambda name: key[0])
     assert (await gb.GoogleBooksProvider().get("abc")).foreign_id == "abc"
     await gb.GoogleBooksProvider().search("emberfall")
     key[0] = None
     await gb.GoogleBooksProvider().get("abc")
     assert seen == [{"key": "made-up"}, {"q": "emberfall", "maxResults": "20", "key": "made-up"}, {}]
+
+
+
+@pytest.mark.asyncio
+async def test_a_provider_timeout_is_one_warning_line(caplog):
+    """An outside service being slow is a WARNING on one line, not an ERROR
+    with a traceback (those stay for Bindarr's own faults)."""
+    import logging
+
+    class Slow:
+        name = "open_library"
+
+        async def get(self, foreign_id):
+            raise httpx.ReadTimeout("timed out")
+
+    with SessionLocal() as s:
+        a = Author(name="Ada Quill")
+        s.add(a)
+        s.flush()
+        b = Book(title="Salt", author_id=a.id, foreign_id="OL1W", metadata_provider="open_library")
+        s.add(b)
+        s.commit()
+        book_id = b.id
+    caplog.set_level(logging.DEBUG)
+    assert await rescan_service._ask(Slow(), [book_id]) == {}
+    records = [r for r in caplog.records if r.name == rescan_service.log.name]
+    assert records and all(r.levelno == logging.WARNING and r.exc_info is None for r in records)
+    assert "ReadTimeout" in records[-1].getMessage()

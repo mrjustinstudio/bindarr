@@ -1,5 +1,5 @@
 """After an import, tell the readers that show the library to rescan:
-Kavita (comics and magazines) and Audiobookshelf (audiobooks and ebooks).
+Kavita (comics, manga and magazines) and Audiobookshelf (audiobooks and ebooks).
 Both are optional and skip themselves when not set up; a failure in one is
 logged and never stops the other or the import."""
 

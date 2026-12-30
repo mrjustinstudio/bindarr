@@ -159,6 +159,22 @@
       min-height: 44px;
       min-width: 44px;
     }
+    /* An on/off switch keeps its pill shape (44 px tall it became a
+       circle); an invisible 44 px area around it takes the tap. */
+    button[role='switch'] {
+      min-height: 0;
+      min-width: 0;
+      z-index: 1;
+    }
+    button[role='switch']::before {
+      content: '';
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: max(100%, 44px);
+      height: 44px;
+      transform: translate(-50%, -50%);
+    }
     select,
     textarea,
     input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='hidden']) {

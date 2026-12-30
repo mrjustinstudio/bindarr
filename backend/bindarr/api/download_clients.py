@@ -4,6 +4,7 @@ from fastapi import APIRouter, HTTPException
 from .. import download
 from ..download import CLIENTS, DownloadClientUnavailable
 from ..services.connection_tests import record_test
+from ..words import tr
 
 router = APIRouter()
 
@@ -26,12 +27,18 @@ def list_download_clients() -> dict:
                 "active": name == active,
                 # Newer clients describe their own settings; the Settings page
                 # draws a section from these. Values come from GET /api/settings.
-                "fields": [f.model_dump() for f in download.fields_of(name)],
-                "note": getattr(cls, "note", ""),
+                "fields": [shown_field(f) for f in download.fields_of(name)],
+                "note": tr(getattr(cls, "note", "")) if getattr(cls, "note", "") else "",
             }
             for name, cls in CLIENTS.items()
         ],
     }
+
+
+def shown_field(f) -> dict:
+    """A settings field for the page: its label and help in the page's
+    language (keep()-marked where the field is declared)."""
+    return {**f.model_dump(), "label": tr(f.label), "help": tr(f.help) if f.help else ""}
 
 
 async def run_test(name: str) -> dict:
@@ -41,11 +48,15 @@ async def run_test(name: str) -> dict:
         client = cls.from_config()
         info = await client.test()
     except DownloadClientUnavailable as e:
-        return {"ok": False, "error": str(e)}
+        # The client's own English words (words.ERRORS), in the page's language.
+        return {"ok": False, "error": tr(str(e))}
     except httpx.HTTPStatusError as e:
-        return {"ok": False, "error": f"{cls.label} returned {e.response.status_code}"}
+        return {
+            "ok": False,
+            "error": tr("{client} returned {status}", client=cls.label, status=e.response.status_code),
+        }
     except httpx.HTTPError as e:
-        return {"ok": False, "error": f"Connection failed: {e}"}
+        return {"ok": False, "error": tr("Connection failed: {reason}", reason=str(e))}
     return {"ok": True, **info}
 
 

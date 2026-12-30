@@ -7,12 +7,12 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, PlainTextResponse
 from sqlalchemy import and_, case, distinct, exists, func
 from sqlalchemy.orm import Session, joinedload
 
-from .. import __version__, runtime_config
+from .. import __version__, db, runtime_config, users
 from ..config import settings
 from ..db import engine, get_session
 from .. import download
@@ -39,6 +39,7 @@ from ..services.queue_watcher import poll_once
 from ..services.import_lists import sync_all as sync_import_lists
 from ..services.rescan import rescan_all
 from ..services.sweep import sweep_once
+from ..words import keep, tr, tr_n
 
 
 _LOOP_RUNNERS = {
@@ -57,7 +58,10 @@ def status() -> dict:
     return {
         "app": "bindarr",
         "version": __version__,
-        "media_types": ["ebook", "audiobook", "comic", "magazine"],
+        "media_types": ["ebook", "audiobook", "comic", "magazine", "manga"],
+        # A newer Bindarr used this database: timed searches are paused
+        # (grab_sweep.timers_paused) and admins see a banner.
+        "schema_ahead": db.SCHEMA_AHEAD,
     }
 
 
@@ -72,15 +76,19 @@ async def _probe_prowlarr() -> dict:
     try:
         indexer = ProwlarrIndexer.from_config()
     except ProwlarrUnavailable as e:
-        return {"configured": True, "ok": False, "error": str(e)}
+        return {"configured": True, "ok": False, "error": tr(str(e))}
     try:
         info = await indexer.test()
     except httpx.HTTPStatusError as e:
         if e.response.status_code in (401, 403):
-            return {"configured": True, "ok": False, "error": "Authentication failed"}
+            return {"configured": True, "ok": False, "error": tr("Authentication failed")}
         return {"configured": True, "ok": False, "error": f"HTTP {e.response.status_code}"}
     except httpx.HTTPError as e:
-        return {"configured": True, "ok": False, "error": f"Connection failed: {e}"}
+        return {
+            "configured": True,
+            "ok": False,
+            "error": tr("Connection failed: {reason}", reason=str(e)),
+        }
     return {"configured": True, "ok": True, "error": None, **info}
 
 
@@ -112,7 +120,7 @@ def _probe_db_write() -> dict:
         runtime_config.set_(key, "ok")
         echo = runtime_config.get(key)
         if echo != "ok":
-            return {"ok": False, "error": "round-trip mismatch"}
+            return {"ok": False, "error": tr("round-trip mismatch")}
         runtime_config.set_(key, "")
         return {"ok": True}
     except Exception as e:  # noqa: BLE001
@@ -165,7 +173,22 @@ async def system_health() -> dict:
         "qbittorrent": download_client,
         "db_write": _probe_db_write(),
         "disk_space": _probe_disk_space(),
+        "indexers": _probe_indexers(),
     }
+
+
+def _probe_indexers() -> dict:
+    """Indexers paused after refusing grabs (services/indexer_status.py)."""
+    from .. import db
+    from ..services import indexer_status
+
+    try:
+        with db.SessionLocal() as session:
+            rows = indexer_status.describe(session)
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": str(e), "paused": []}
+    paused = [r for r in rows if r["paused"]]
+    return {"ok": not paused, "paused": paused}
 
 
 @router.post("/system/discovery/run")
@@ -199,6 +222,7 @@ def system_stats(session: Session = Depends(get_session)) -> dict:
         ("audiobook", Book.want_audiobook, MediaFormat.AUDIOBOOK),
         ("comic", Book.want_comic, MediaFormat.COMIC),
         ("magazine", Book.want_magazine, MediaFormat.MAGAZINE),
+        ("manga", Book.want_manga, MediaFormat.MANGA),
     ):
         wanted = session.query(func.count(Book.id)).filter(want_col.is_(True)).scalar() or 0
         have = (
@@ -1599,7 +1623,7 @@ def system_stats(session: Session = Depends(get_session)) -> dict:
         rest_bytes = sum(tb for _, _, tb in rest_slice)
         top_author_rows.append({
             "author_id": None,
-            "name": f"All other authors ({len(rest_slice)})",
+            "name": tr("All other authors ({count})", count=len(rest_slice)),
             "book_count": rest_books,
             "size_bytes": rest_bytes,
         })
@@ -1650,7 +1674,7 @@ def system_stats(session: Session = Depends(get_session)) -> dict:
         rest_bytes = sum(tb for _, _, tb in rest_series_slice)
         top_series_rows.append({
             "series_id": None,
-            "name": f"All other series ({len(rest_series_slice)})",
+            "name": tr("All other series ({count})", count=len(rest_series_slice)),
             "author_id": None,
             "book_count": rest_books,
             "size_bytes": rest_bytes,
@@ -1692,7 +1716,7 @@ def system_stats(session: Session = Depends(get_session)) -> dict:
         rest_bytes = sum(tb for _, _, tb in rest_publisher_slice)
         top_publisher_rows.append({
             "publisher": None,
-            "name": f"All other publishers ({len(rest_publisher_slice)})",
+            "name": tr("All other publishers ({count})", count=len(rest_publisher_slice)),
             "book_count": rest_books,
             "size_bytes": rest_bytes,
         })
@@ -1733,7 +1757,7 @@ def system_stats(session: Session = Depends(get_session)) -> dict:
         rest_bytes = sum(tb for _, _, tb in rest_language_slice)
         top_language_rows.append({
             "language": None,
-            "name": f"All other languages ({len(rest_language_slice)})",
+            "name": tr("All other languages ({count})", count=len(rest_language_slice)),
             "book_count": rest_books,
             "size_bytes": rest_bytes,
         })
@@ -1772,7 +1796,7 @@ def system_stats(session: Session = Depends(get_session)) -> dict:
         rest_bytes = sum(tb for _, _, tb in rest_indexer_slice)
         top_indexer_rows.append({
             "source": None,
-            "name": f"All other indexers ({len(rest_indexer_slice)})",
+            "name": tr("All other indexers ({count})", count=len(rest_indexer_slice)),
             "book_count": rest_books,
             "size_bytes": rest_bytes,
         })
@@ -1811,7 +1835,7 @@ def system_stats(session: Session = Depends(get_session)) -> dict:
         rest_bytes = sum(tb for _, _, tb in rest_client_slice)
         top_client_rows.append({
             "client": None,
-            "name": f"All other clients ({len(rest_client_slice)})",
+            "name": tr("All other clients ({count})", count=len(rest_client_slice)),
             "book_count": rest_books,
             "size_bytes": rest_bytes,
         })
@@ -1869,7 +1893,7 @@ def system_stats(session: Session = Depends(get_session)) -> dict:
         rest_bytes = sum(tb for _, _, _, _, tb in rest_books_slice)
         top_books_rows.append({
             "book_id": None,
-            "title": f"All other books ({rest_books})",
+            "title": tr("All other books ({count})", count=rest_books),
             "author_id": None,
             "author": None,
             "edition_count": rest_editions,
@@ -1943,7 +1967,7 @@ def system_stats(session: Session = Depends(get_session)) -> dict:
         top_editions_rows.append({
             "edition_id": None,
             "book_id": None,
-            "book_title": f"All other editions ({rest_count})",
+            "book_title": tr("All other editions ({count})", count=rest_count),
             "author_id": None,
             "author": None,
             "format": None,
@@ -2024,7 +2048,7 @@ def system_stats(session: Session = Depends(get_session)) -> dict:
         rest_bytes = sum(agg["size_bytes"] for _, agg in rest_mfa_slice)
         top_mfa_rows.append({
             "author_id": None,
-            "name": f"All other multi-format authors ({len(rest_mfa_slice)})",
+            "name": tr("All other multi-format authors ({count})", count=len(rest_mfa_slice)),
             "total_books": rest_total_books,
             "multi_format_books": rest_multi,
             "size_bytes": rest_bytes,
@@ -2049,6 +2073,7 @@ def system_stats(session: Session = Depends(get_session)) -> dict:
             Book.want_audiobook,
             Book.want_comic,
             Book.want_magazine,
+            Book.want_manga,
             func.count(distinct(Edition.format)).label("acquired_count"),
             func.coalesce(func.sum(Edition.size_bytes), 0).label("total_bytes"),
         )
@@ -2063,7 +2088,7 @@ def system_stats(session: Session = Depends(get_session)) -> dict:
     }
     for row in completeness_rows:
         wanted_count = sum(
-            1 for flag in (row.want_ebook, row.want_audiobook, row.want_comic, row.want_magazine)
+            1 for flag in (row.want_ebook, row.want_audiobook, row.want_comic, row.want_magazine, row.want_manga)
             if flag
         )
         acquired = int(row.acquired_count)
@@ -2135,6 +2160,7 @@ def system_stats(session: Session = Depends(get_session)) -> dict:
         ("audiobook", MediaFormat.AUDIOBOOK),
         ("comic", MediaFormat.COMIC),
         ("magazine", MediaFormat.MAGAZINE),
+        ("manga", MediaFormat.MANGA),
     ):
         profile = get_profile(kind)
         rows = (
@@ -2297,7 +2323,7 @@ async def run_loop(name: str) -> dict:
     if runner is None:
         raise HTTPException(
             status_code=400,
-            detail=f"unknown loop: {name}. Valid: {sorted(_LOOP_RUNNERS)}",
+            detail=tr("unknown loop: {name}. Valid: {valid}", name=name, valid=sorted(_LOOP_RUNNERS)),
         )
     result = await runner()
     record_run(name, result)
@@ -2325,7 +2351,7 @@ def pause_loop(name: str) -> dict:
     if name not in _LOOP_RUNNERS:
         raise HTTPException(
             status_code=400,
-            detail=f"unknown loop: {name}. Valid: {sorted(_LOOP_RUNNERS)}",
+            detail=tr("unknown loop: {name}. Valid: {valid}", name=name, valid=sorted(_LOOP_RUNNERS)),
         )
     set_paused(name, True)
     return {"name": name, "paused": True}
@@ -2336,7 +2362,7 @@ def resume_loop(name: str) -> dict:
     if name not in _LOOP_RUNNERS:
         raise HTTPException(
             status_code=400,
-            detail=f"unknown loop: {name}. Valid: {sorted(_LOOP_RUNNERS)}",
+            detail=tr("unknown loop: {name}. Valid: {valid}", name=name, valid=sorted(_LOOP_RUNNERS)),
         )
     set_paused(name, False)
     return {"name": name, "paused": False}
@@ -2402,7 +2428,7 @@ def _edition_summary(edition: Edition) -> dict:
 def system_connection_tests() -> dict:
     """Return the persisted result of the most recent Test for each
     integration. Empty when nothing's ever been tested. Backs the
-    "tested X ago" line on Settings → Connections."""
+    "tested X ago" line on Settings → Indexers and Download clients."""
     return connection_tests.get_all()
 
 
@@ -2477,7 +2503,7 @@ def calibre_scan(path: str) -> dict:
     before committing to an import."""
     library_root = Path(path)
     if not library_root.is_dir():
-        raise HTTPException(status_code=400, detail=f"not a directory: {path}")
+        raise HTTPException(status_code=400, detail=tr("not a directory: {path}", path=path))
     try:
         return _calibre.scan_calibre_library(library_root)
     except FileNotFoundError as e:
@@ -2494,7 +2520,7 @@ def calibre_import(path: str) -> dict:
     files using the per-edition path repair or rename actions."""
     library_root = Path(path)
     if not library_root.is_dir():
-        raise HTTPException(status_code=400, detail=f"not a directory: {path}")
+        raise HTTPException(status_code=400, detail=tr("not a directory: {path}", path=path))
     try:
         return _calibre.import_calibre_library(library_root)
     except FileNotFoundError as e:
@@ -2525,9 +2551,15 @@ def library_audit(session: Session = Depends(get_session)) -> dict:
         .all()
     )
     missing: list[dict] = []
+    offline = 0
     by_path: dict[str, list[Edition]] = {}
+    # Several library folders: a file in an offline folder isn't missing.
+    from ..services import library_folders
+    folder_state = library_folders.state(session)
     for edition in rows:
-        if not Path(edition.file_path).exists():
+        if folder_state.offline_path(edition.file_path):
+            offline += 1
+        elif not Path(edition.file_path).exists():
             missing.append(_edition_summary(edition))
         by_path.setdefault(edition.file_path, []).append(edition)
 
@@ -2545,6 +2577,7 @@ def library_audit(session: Session = Depends(get_session)) -> dict:
     return {
         "total_editions": len(rows),
         "missing_count": len(missing),
+        "offline_count": offline,
         "missing": missing,
         "duplicate_count": len(duplicates),
         "duplicates": duplicates,
@@ -2570,6 +2603,8 @@ def library_rename_to_template(
     skipped_already_canonical = 0
     skipped_target_exists = 0
     skipped_source_missing = 0
+    skipped_read_only = 0
+    from ..services import library_folders
     rows = (
         session.query(Edition)
         .options(joinedload(Edition.book).joinedload(Book.author))
@@ -2585,9 +2620,15 @@ def library_rename_to_template(
         book = edition.book
         if book is None:
             continue
+        try:
+            base = library_folders.rename_base(session, src)
+        except library_folders.FolderError:
+            skipped_read_only += 1
+            continue
         target = render_path(
             book, edition,
             source_suffix=src.suffix if src.is_file() else None,
+            base=base,
         )
         if target == src:
             skipped_already_canonical += 1
@@ -2611,6 +2652,7 @@ def library_rename_to_template(
         "already_canonical": skipped_already_canonical,
         "target_exists": skipped_target_exists,
         "source_missing": skipped_source_missing,
+        "read_only": skipped_read_only,
         "total": len(rows),
     }
 
@@ -2636,8 +2678,11 @@ def library_audit_cleanup(session: Session = Depends(get_session)) -> dict:
     )
     affected_book_ids: set[int] = set()
     removed = 0
+    from ..services import library_folders
+    folder_state = library_folders.state(session)
     for edition in rows:
-        if Path(edition.file_path).exists():
+        # An offline library folder's files are only out of reach.
+        if folder_state.offline_path(edition.file_path) or Path(edition.file_path).exists():
             continue
         affected_book_ids.add(edition.book_id)
         session.delete(edition)
@@ -2668,7 +2713,28 @@ SQLITE_MAGIC = b"SQLite format 3\x00"
 RESTORE_PENDING_FILENAME = "bindarr.db.restore-pending"
 
 
-@router.post("/system/db/restore")
+def _backup_before_restore() -> str | None:
+    """Every restore first backs up the database as it is now, so a wrong
+    restore can be undone from the list. Fails the restore if it can't."""
+    if not settings.db_path.exists():
+        return None
+    try:
+        return _backup.run_backup("before-restore")["filename"]
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(
+            status_code=500,
+            detail=tr(
+                "Couldn't back up the current database first, so nothing was restored: {reason}",
+                reason=str(e),
+            ),
+        ) from e
+
+
+# The biggest database a restore takes, as the move-overs (2 GB).
+MAX_RESTORE = 2 * 1024**3
+
+
+@router.post("/system/db/restore", max_body_size=MAX_RESTORE + 1024 * 1024)
 async def db_restore(file: UploadFile) -> dict:
     """Stage an uploaded SQLite file for next-startup restore.
 
@@ -2690,22 +2756,29 @@ async def db_restore(file: UploadFile) -> dict:
             status_code=400,
             detail="not a SQLite database (header mismatch)",
         )
+    before = _backup_before_restore()
     pending = settings.data_dir / RESTORE_PENDING_FILENAME
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     # Stream the rest into the pending file. Don't trust an in-memory
     # read for arbitrarily large DBs.
-    with pending.open("wb") as out:
-        out.write(head)
-        while True:
-            chunk = await file.read(1024 * 1024)
-            if not chunk:
-                break
-            out.write(chunk)
+    size = len(head)
+    try:
+        with pending.open("wb") as out:
+            out.write(head)
+            while chunk := await file.read(1024 * 1024):
+                size += len(chunk)
+                if size > MAX_RESTORE:
+                    raise HTTPException(status_code=413, detail=tr("That file is bigger than Bindarr takes (2 GB)."))
+                out.write(chunk)
+    except BaseException:
+        pending.unlink(missing_ok=True)
+        raise
     return {
         "staged": True,
+        "backup_before": before,
         "pending_path": str(pending),
         "size_bytes": pending.stat().st_size,
-        "note": "Restart Bindarr to apply. The current DB will be rotated to bindarr.db.bak-<timestamp>.",
+        "note": tr("Restart Bindarr to apply. The current DB will be rotated to bindarr.db.bak-<timestamp>."),
     }
 
 
@@ -2722,6 +2795,8 @@ def db_backups_list() -> dict:
     return {
         "backups": _backup.list_backups(),
         "last_auto_run_at": runtime_config.get("auto_backup_last_run_at"),
+        "last_run_at": runtime_config.get("backup_last_run_at"),
+        "restore_pending": (settings.data_dir / RESTORE_PENDING_FILENAME).exists(),
     }
 
 
@@ -2759,6 +2834,7 @@ def db_backups_restore(filename: str) -> dict:
     path = _backup.resolve_backup(filename)
     if path is None:
         raise HTTPException(status_code=404, detail="backup not found")
+    before = _backup_before_restore()
     pending = settings.data_dir / RESTORE_PENDING_FILENAME
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     # Plain file copy — small enough that streaming buys nothing.
@@ -2766,8 +2842,9 @@ def db_backups_restore(filename: str) -> dict:
     return {
         "staged": True,
         "from_filename": filename,
+        "backup_before": before,
         "pending_path": str(pending),
-        "note": "Restart Bindarr to apply. The current DB will be rotated to bindarr.db.bak-<timestamp>.",
+        "note": tr("Restart Bindarr to apply. The current DB will be rotated to bindarr.db.bak-<timestamp>."),
     }
 
 
@@ -2777,8 +2854,8 @@ def db_backups_delete(filename: str) -> dict:
     same response for "didn't exist" and "deleted just now"."""
     path = _backup.resolve_backup(filename)
     if path is None:
-        return {"deleted": False, "reason": "not found"}
-    path.unlink()
+        return {"deleted": False, "reason": tr("not found")}
+    _backup.delete_backup(path)
     return {"deleted": True, "filename": filename}
 
 
@@ -2837,6 +2914,25 @@ def db_vacuum() -> dict:
 # side. Lifecycle: subscribe on connect, drain queue in a loop,
 # unsubscribe on disconnect / error.
 
+def _ws_is_user(websocket: WebSocket) -> bool:
+    """The socket was opened by a signed-in User (not an admin, the API key
+    or sign-in off)."""
+    from ..security import SESSION_COOKIE, session_who
+
+    who = session_who(websocket.cookies.get(SESSION_COOKIE) or "")
+    return who is not None and not who.is_admin
+
+
+def _scrubbed(event):
+    from ..users import scrub_paths
+
+    if isinstance(event, dict):
+        return {k: _scrubbed(v) for k, v in event.items()}
+    if isinstance(event, list):
+        return [_scrubbed(v) for v in event]
+    return scrub_paths(event) if isinstance(event, str) else event
+
+
 @router.websocket("/ws/events")
 async def ws_events(websocket: WebSocket) -> None:
     """Push event stream for the frontend.
@@ -2860,11 +2956,14 @@ async def ws_events(websocket: WebSocket) -> None:
 
     await websocket.accept()
     queue = _events.subscribe()
+    user_role = _ws_is_user(websocket)
     try:
         await websocket.send_json({"type": "hello"})
         while True:
             event = await queue.get()
-            await websocket.send_json(event)
+            # A User sees no folder paths here either (as in /api/history):
+            # an import error names the file it failed on.
+            await websocket.send_json(_scrubbed(event) if user_role else event)
     except WebSocketDisconnect:
         return
     except Exception:
@@ -2890,6 +2989,19 @@ async def ws_events(websocket: WebSocket) -> None:
 # Tests can swap _do_lifecycle_signal with a no-op via monkeypatch so
 # the test process doesn't actually receive SIGTERM.
 
+def _record_lifecycle(request: Request, action: str) -> None:
+    """System → Events: who restarted or shut down Bindarr."""
+    try:
+        from .. import db as _db
+        from ..security import who
+
+        with _db.SessionLocal() as session:
+            users.record(session, who(request), action)
+            session.commit()
+    except Exception:  # noqa: BLE001
+        logging.getLogger(__name__).warning("lifecycle: couldn't write the event", exc_info=True)
+
+
 async def _do_lifecycle_signal(reason: str, delay: float = 0.5) -> None:
     """Sleep briefly so the response can flush, then SIGTERM self.
 
@@ -2900,23 +3012,49 @@ async def _do_lifecycle_signal(reason: str, delay: float = 0.5) -> None:
     log = logging.getLogger(__name__)
     log.warning("lifecycle: %s requested via API — sending SIGTERM in %.1fs", reason, delay)
     await asyncio.sleep(delay)
+    # Let a folder scan or confirm finish its current item and commit
+    # (each item is one short write); requests in flight finish anyway,
+    # as uvicorn waits for them on SIGTERM.
+    from ..services import folder_scan
+
+    await asyncio.to_thread(folder_scan.stop_all, 30.0)
     os.kill(os.getpid(), signal.SIGTERM)
 
 
+_STARTED = f"{os.getpid()}-{time.time():.3f}"
+
+
+def in_container() -> bool:
+    """True inside Docker or Podman, where Shut down would only start
+    Bindarr again (restart: unless-stopped), so the menu offers Restart only."""
+    return (Path("/.dockerenv").exists() or Path("/run/.containerenv").exists()
+            or bool(os.environ.get("container")))
+
+
+@router.get("/system/lifecycle")
+def lifecycle() -> dict:
+    """What the user menu offers admins (DESIGN-RULES B1.4)."""
+    docker = in_container()
+    # started changes on every start, so a page waiting on a restart can
+    # tell the new Bindarr from the old one still finishing.
+    return {"in_container": docker, "can_shut_down": not docker, "started": _STARTED}
+
+
 @router.post("/system/restart")
-async def restart() -> dict:
+async def restart(request: Request) -> dict:
     """Schedule a graceful shutdown; orchestrator restarts.
 
     Returns immediately. The actual exit happens ~500ms later so the
     HTTP response flushes. Behavior with no orchestrator (bare-metal,
     no systemd) is the same as Shutdown — the daemon just exits.
     """
+    _record_lifecycle(request, "restarted Bindarr")
     asyncio.create_task(_do_lifecycle_signal("restart"))
-    return {"status": "restarting", "via": "SIGTERM", "note": "Container/service restart policy decides whether bindarr comes back up."}
+    return {"status": "restarting", "via": "SIGTERM", "note": tr("Container/service restart policy decides whether bindarr comes back up.")}
 
 
 @router.post("/system/shutdown")
-async def shutdown() -> dict:
+async def shutdown(request: Request) -> dict:
     """Schedule a graceful shutdown.
 
     With Docker `--restart unless-stopped` (the default we ship in
@@ -2925,5 +3063,166 @@ async def shutdown() -> dict:
     endpoint is here for parity with the *arr stack and for bare-metal
     operators who want a clean stop without shell access.
     """
+    _record_lifecycle(request, "shut down Bindarr")
     asyncio.create_task(_do_lifecycle_signal("shutdown"))
-    return {"status": "shutting down", "via": "SIGTERM", "note": "If your orchestrator restarts on clean exit (Docker --restart=unless-stopped, systemd Restart=always), use the host-side stop command to keep it down."}
+    return {"status": "shutting down", "via": "SIGTERM", "note": tr("If your orchestrator restarts on clean exit (Docker --restart=unless-stopped, systemd Restart=always), use the host-side stop command to keep it down.")}
+
+
+# ---- Status page: update check, checks, open health ------------------------
+
+
+@router.get("/system/update")
+def update_status() -> dict:
+    """The last daily update check (services/update_check.py). No request."""
+    from ..services import update_check
+
+    return update_check.status()
+
+
+@router.get("/system/updates")
+def update_history() -> dict:
+    """System > Updates: every release with its change notes, which one this
+    is, and how to install (Bindarr never updates itself). No request."""
+    from ..services import update_check
+
+    return update_check.releases()
+
+
+@router.post("/system/update/check")
+async def update_check_now() -> dict:
+    """Ask GitHub now, even when the daily check is off."""
+    from ..services import update_check
+
+    return await update_check.check(force=True) or update_check.status()
+
+
+def _local_checks() -> list[dict]:
+    """Checks that need no network: each {id, label, ok, level, detail}.
+    level "fail" makes /api/health fail; "warn" shows on the Status page."""
+    from .. import migrations
+    from .. import db as _db
+    from ..services import indexer_status
+
+    out: list[dict] = []
+
+    def add(id_, label, ok, detail=None, level="fail"):
+        out.append({"id": id_, "label": tr(label), "ok": bool(ok), "level": level, "detail": detail})
+
+    w = _probe_db_write()
+    add("db_write", keep("Database can be written"), w.get("ok"), w.get("error"))
+    d = _probe_disk_space()
+    if d.get("ok"):
+        add("disk_space", keep("Library disk has room"), not d.get("low_space"),
+            tr("{mb} MB free", mb=d.get("free_bytes", 0) // (1024 * 1024)) if d.get("low_space") else None)
+    else:
+        add("disk_space", keep("Library disk can be read"), False, d.get("error"))
+    try:
+        ms = migrations.status(_db.engine)
+        detail = None
+        if ms["newer_than_build"]:
+            detail = tr("The database is at schema {schema}, newer than this build "
+                        "({latest}): a newer Bindarr used it. Automatic searches and discovery are "
+                        "paused. Update Bindarr, or restore the backup made before that upgrade "
+                        "(System > Backup, \"before-upgrade\").",
+                        schema=ms["schema_version"], latest=ms["latest"])
+        elif ms["pending"]:
+            detail = tr("Migrations not applied: {pending}. Restart Bindarr.", pending=ms["pending"])
+        add("schema", keep("Database schema is current"), not detail, detail)
+    except Exception as e:  # noqa: BLE001
+        add("schema", keep("Database schema is current"), False, str(e))
+    if (settings.data_dir / RESTORE_PENDING_FILENAME).exists():
+        add("restore_pending", keep("No restore waiting"), False,
+            tr("A restore is staged and applies at the next restart."), level="warn")
+    if _backup._enabled():
+        last = runtime_config.get("backup_last_run_at") or runtime_config.get("auto_backup_last_run_at")
+        stale = True
+        if last:
+            try:
+                stale = datetime.now() - datetime.fromisoformat(last) > timedelta(hours=48)
+            except ValueError:
+                pass
+        add("backup", keep("A backup in the last 2 days"), not stale,
+            tr("No backup yet.") if not last else (tr("Last backup {time}.", time=last) if stale else None),
+            level="warn")
+    try:
+        from .. import db as _db2
+
+        with _db2.SessionLocal() as session:
+            paused = [r for r in indexer_status.describe(session) if r["paused"]]
+        add("indexers", keep("No indexer paused"), not paused,
+            ", ".join(
+                tr("{indexer} is paused until {until} UTC", indexer=r["name"],
+                   until=datetime.fromisoformat(r["paused_until"]).strftime("%Y-%m-%d %H:%M"))
+                for r in paused
+            ) or None, level="warn")
+    except Exception as e:  # noqa: BLE001
+        add("indexers", keep("No indexer paused"), False, str(e), level="warn")
+    try:
+        from .. import db as _db3
+        from ..services import library_folders
+
+        with _db3.SessionLocal() as session:
+            fs = library_folders.state(session)
+            down = [f.name for f in fs.folders if f.id in fs.offline_ids]
+        # A warning, not a failure: books there are out of reach, not gone,
+        # and nothing is cleaned up or downloaded again because of it.
+        add("library_folders", keep("Every library folder can be reached"), not down,
+            tr_n(len(down),
+                 "Offline: {names}. Bindarr waits for it and changes nothing there meanwhile.",
+                 "Offline: {names}. Bindarr waits for them and changes nothing there meanwhile.",
+                 names=", ".join(down)) if down else None, level="warn")
+    except Exception as e:  # noqa: BLE001
+        add("library_folders", keep("Every library folder can be reached"), False, str(e), level="warn")
+    from ..services import key_health
+
+    refused = key_health.warnings()
+    add("metadata_keys", keep("Metadata sites take their API keys"), not refused,
+        " ".join(refused) or None, level="warn")
+    if refused:
+        out[-1]["link"] = "/settings/metadata"
+    return out
+
+
+@router.get("/system/checks")
+def system_checks() -> dict:
+    """Everything the Status page shows: version, update, database, backups,
+    next jobs and the local checks. Needs sign-in or the API key."""
+    from .. import migrations
+    from .. import db as _db
+    from ..services import update_check
+
+    checks = _local_checks()
+    backups = _backup.list_backups()
+    return {
+        "version": __version__,
+        "update": update_check.status(),
+        "db": {
+            "path": str(settings.db_path),
+            "size_bytes": _db_size_bytes(),
+            **migrations.status(_db.engine),
+        },
+        "backup": {
+            "enabled": _backup._enabled(),
+            "count": len(backups),
+            "last": backups[0] if backups else None,
+        },
+        "loops": all_status(),
+        "checks": checks,
+        "ok": all(c["ok"] for c in checks if c["level"] == "fail"),
+    }
+
+
+@router.get("/health")
+def health():
+    """Open without sign-in, for uptime monitors and container health checks:
+    only ok/fail and the version. Details are at /api/system/checks."""
+    try:
+        ok = all(c["ok"] for c in _local_checks() if c["level"] == "fail")
+    except Exception:  # noqa: BLE001
+        ok = False
+    from fastapi.responses import JSONResponse
+
+    return JSONResponse(
+        {"status": "ok" if ok else "fail", "version": __version__},
+        status_code=200 if ok else 503,
+    )

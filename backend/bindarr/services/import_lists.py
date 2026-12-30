@@ -32,10 +32,11 @@ from datetime import datetime, timezone
 import httpx
 from sqlalchemy.orm import Session
 
-from .. import db, runtime_config
+from .. import db
 from ..models import Author, Book, ImportList, ImportListItem
 from . import book_status, intervals, loop_status
 from .matching import author_key, normalize_title  # noqa: F401 (also imported from here)
+from ..words import keep, tr
 
 log = logging.getLogger(__name__)
 
@@ -68,7 +69,7 @@ PERIODS = {
 TRENDING_LIMIT = 20
 # Sources that closed for good, and the note their lists get.
 RETIRED = {
-    "nyt": (
+    "nyt": keep(
         "The New York Times closed its Books API (keys stop working on Jan 4, 2027), so "
         "this list can't be checked any more. The books it added stay in Bindarr; delete "
         "the list when you like."
@@ -524,9 +525,6 @@ async def fetch_entries(lst: ImportList) -> list[ListEntry]:
         if kind == "hardcover_trending":
             return await _hardcover_trending(client, shelf)
         if kind == "hardcover":
-            token = runtime_config.get_with_fallback("hardcover_api_key")
-            if not token:
-                raise ListSourceError("Add your Hardcover API key in Settings > Connections first")
             status = HARDCOVER_STATUS.get(shelf)
             if status is None:
                 raise ListSourceError(f"Hardcover shelves: {', '.join(HARDCOVER_STATUS)}")
@@ -539,18 +537,8 @@ async def fetch_entries(lst: ImportList) -> list[ListEntry]:
               }
             }
             """
-            r = await client.post(
-                "https://api.hardcover.app/v1/graphql",
-                headers={"Authorization": f"Bearer {token}"},
-                json={"query": gql, "variables": {"status": status}},
-            )
-            if r.status_code in (401, 403):
-                raise ListSourceError("Hardcover refused the API key")
-            r.raise_for_status()
-            body = r.json()
-            if body.get("errors"):
-                raise ListSourceError(f"Hardcover: {body['errors'][0].get('message', 'error')}")
-            return parse_hardcover(body.get("data") or {})
+            data = await _hardcover_query(client, gql, {"status": status}, needs=("read:me:content", "read:library"))
+            return parse_hardcover(data)
         if kind == "hardcover_list":
             user, ref = hardcover_list_ref(lst.source)
             fields = f"list_books(order_by: {{position: asc}}, limit: 1000) {{ book {{ {HARDCOVER_BOOK_FIELDS} }} }}"
@@ -559,7 +547,9 @@ async def fetch_entries(lst: ImportList) -> list[ListEntry]:
             else:
                 # Both parts were checked against [A-Za-z0-9_.-] above.
                 where = f'{{slug: {{_eq: "{ref}"}}, user: {{username: {{_eq: "{user}"}}}}}}'
-            data = await _hardcover_query(client, f"query {{ lists(where: {where}, limit: 1) {{ {fields} }} }}")
+            data = await _hardcover_query(
+                client, f"query {{ lists(where: {where}, limit: 1) {{ {fields} }} }}", needs="read:lists"
+            )
             return parse_hardcover_list(data)
         if kind == "openlibrary_list":
             path = openlibrary_list_path(lst.source)
@@ -607,17 +597,31 @@ HARDCOVER_BOOK_FIELDS = (
 )
 
 
-async def _hardcover_query(client: httpx.AsyncClient, gql: str) -> dict:
-    token = runtime_config.get_with_fallback("hardcover_api_key")
+async def _hardcover_query(
+    client: httpx.AsyncClient, gql: str, variables: dict | None = None, *,
+    needs: str | tuple[str, ...] = "read:catalog",
+) -> dict:
+    """One Hardcover call with the key from Settings > Metadata. A refused key
+    (401) is said as such (and shown on System > Status), and while it is
+    refused the lists don't ask with it (services/key_health.py). A key
+    without the permission this call `needs` says so: "This Hardcover key
+    can't read lists. Give it read:lists ..." (the key itself still works)."""
+    from . import key_health
+
+    token = key_health.saved_key("hardcover")
     if not token:
-        raise ListSourceError("Add your Hardcover API key in Settings > Connections first")
-    r = await client.post(
-        HARDCOVER_API, headers={"Authorization": f"Bearer {token}"}, json={"query": gql}
-    )
-    if r.status_code in (401, 403):
-        raise ListSourceError("Hardcover refused the API key")
+        raise ListSourceError("Add your Hardcover API key in Settings > Metadata first")
+    try:
+        key_health.guard("hardcover", token)
+        body = {"query": gql, **({"variables": variables} if variables else {})}
+        r = await client.post(HARDCOVER_API, headers={"Authorization": f"Bearer {token}"}, json=body)
+        key_health.check("hardcover", token, r)
+    except key_health.KeyRefused as e:
+        raise ListSourceError(str(e)) from e
     if r.status_code == 429:
         raise ListSourceError("Hardcover says too many requests today; the next check tries again")
+    if key_health.missing_permission(r):
+        raise ListSourceError(key_health.cant(needs))
     r.raise_for_status()
     body = r.json()
     if body.get("errors"):
@@ -849,7 +853,9 @@ async def sync_list(list_id: int) -> dict:
     if error:
         log.warning("reading list %s: %s", snapshot.name, error)
     result = await process_pending(list_id)
-    result.update({"list": snapshot.name, "on_list": len(entries), "new": new, "error": error})
+    # The error is stored in English; the reply shows it in the page's language.
+    shown = tr(error) if error else error
+    result.update({"list": snapshot.name, "on_list": len(entries), "new": new, "error": shown})
     return result
 
 

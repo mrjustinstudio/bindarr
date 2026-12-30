@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import httpx
 
@@ -33,6 +33,7 @@ from .. import db, runtime_config
 from ..models import Grab, GrabStatus, NotificationLog
 from ..notifications.base import PROBLEM_EVENTS  # louder on ntfy and Pushover
 from . import events as _events
+from ..words import english, tr
 
 log = logging.getLogger(__name__)
 
@@ -254,7 +255,8 @@ async def _dispatch(event: str, ctx: dict) -> None:
         except Exception as e:  # noqa: BLE001
             log.warning("%s notification failed: %s", channel, type(e).__name__)
             ok = False
-            err = _describe(channel, e)
+            # The log keeps English (the reason may come in the page's language).
+            err = english(_describe(channel, e))
         _record_log(event, channel, ok, err, title, summary)
 
     senders = _builtin_senders(event, ctx)
@@ -279,7 +281,12 @@ async def test_channel(name: str) -> dict:
     senders.update(_extra_senders("test", {}))
     send = senders.get(name)
     if send is None:
-        return {"ok": False, "error": f"{_label(name)} is not set up. Fill in its settings and save first."}
+        return {
+            "ok": False,
+            "error": tr(
+                "{channel} is not set up. Fill in its settings and save first.", channel=_label(name)
+            ),
+        }
     try:
         await send()
     except Exception as e:  # noqa: BLE001
@@ -341,6 +348,9 @@ def _is_event_enabled(event: str) -> bool:
     """
     if event == "test":
         return True
+    # A paused indexer is a grab failure too; it follows that toggle.
+    if event == "indexer_paused":
+        event = "grab_failed"
     raw = runtime_config.get(f"notify_on_{event}")
     if raw is None:
         return True
@@ -352,6 +362,19 @@ async def _send_discord(url: str, event: str, ctx: dict) -> None:
     async with httpx.AsyncClient(timeout=10.0) as client:
         r = await client.post(url, json={"embeds": [embed]})
         r.raise_for_status()
+
+
+def _when(iso_utc: str | None) -> str:
+    """'14:05 UTC' today, or the date too when it isn't today."""
+    if not iso_utc:
+        return "later"
+    try:
+        dt = datetime.fromisoformat(iso_utc).astimezone(UTC)
+    except ValueError:
+        return iso_utc
+    if dt.date() == datetime.now(UTC).date():
+        return dt.strftime("%H:%M UTC")
+    return dt.strftime("%Y-%m-%d %H:%M UTC")
 
 
 def build_embed(event: str, ctx: dict) -> dict:
@@ -384,6 +407,21 @@ def build_embed(event: str, ctx: dict) -> dict:
             "color": COLOR_GRAB_FAILED,
             "fields": _fields(
                 ("Format", fmt),
+                ("Release", ctx.get("release_title")),
+            ),
+        }
+    elif event == "indexer_paused":
+        failures = ctx.get("failures") or 1
+        embed = {
+            "title": f"⏸️ Indexer paused: {ctx.get('indexer') or 'unknown'}",
+            "description": (
+                f"It refused a download ({ctx.get('reason') or 'no details'}). Bindarr leaves it "
+                f"alone until {_when(ctx.get('paused_until'))}, then tries again"
+                + (f"; refusal {failures} in a row, so the pause grows each time." if failures > 1 else ".")
+            ),
+            "color": COLOR_GRAB_FAILED,
+            "fields": _fields(
+                ("Book", ctx.get("book_title")),
                 ("Release", ctx.get("release_title")),
             ),
         }

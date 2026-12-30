@@ -1,0 +1,66 @@
+"""Status page checks and the open health endpoint."""
+
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+
+from bindarr import runtime_config, security
+from bindarr.config import settings
+from bindarr.db import Base, engine
+from bindarr.main import app
+
+
+@pytest.fixture(autouse=True)
+def _reset(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    Base.metadata.drop_all(engine)
+    Base.metadata.create_all(engine)
+    runtime_config.set_("auto_backup_enabled", "false")
+    yield
+    Base.metadata.drop_all(engine)
+
+
+def test_checks_payload():
+    with TestClient(app) as c:
+        body = c.get("/api/system/checks").json()
+    assert body["version"]
+    assert "schema_version" in body["db"] and "latest" in body["db"]
+    ids = {ch["id"] for ch in body["checks"]}
+    assert {"db_write", "disk_space", "schema", "indexers"} <= ids
+    assert "update" in body and "loops" in body
+
+
+def test_health_is_open_and_says_only_ok_or_fail(monkeypatch):
+    runtime_config.set_("api_key", "k" * 32)
+    monkeypatch.setattr(security, "DEFAULT_AUTH_METHOD", "forms")
+    runtime_config.set_("auth_method", "forms")
+    with TestClient(app) as c:
+        assert c.get("/api/system/checks").status_code == 401
+        r = c.get("/api/health")
+        assert r.status_code == 200
+        assert set(r.json()) == {"status", "version"}
+        assert r.json()["status"] == "ok"
+        # Nothing under it is open.
+        assert c.get("/api/health/x").status_code in (401, 404)
+        assert c.get("/api/system/checks", headers={"X-Api-Key": "k" * 32}).status_code == 200
+
+
+def test_health_fails_on_a_failing_check(monkeypatch):
+    from bindarr.api import system
+
+    monkeypatch.setattr(system, "_probe_db_write", lambda: {"ok": False, "error": "read-only"})
+    with TestClient(app) as c:
+        r = c.get("/api/health")
+    assert r.status_code == 503 and r.json()["status"] == "fail"
+
+
+def test_update_endpoints_use_the_stored_state():
+    import json
+
+    from bindarr.services import update_check
+
+    runtime_config.set_(update_check.STATE_KEY, json.dumps({"latest": "99.0.0", "url": "https://example.invalid/r"}))
+    with TestClient(app) as c:
+        body = c.get("/api/system/update").json()
+    assert body["latest"] == "99.0.0" and body["update_available"] is True

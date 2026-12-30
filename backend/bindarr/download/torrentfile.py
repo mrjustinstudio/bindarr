@@ -59,7 +59,9 @@ def torrent_info_hash(data: bytes) -> str:
     is_pure_v2 = b"6:pieces" not in info and b"12:meta versioni2e" in info
     if is_pure_v2:
         return hashlib.sha256(info).hexdigest()[:40]
-    return hashlib.sha1(info).hexdigest()
+    # BitTorrent v1 names a torrent by the sha1 of its info part: an id the
+    # client and tracker share, not a protection.
+    return hashlib.sha1(info, usedforsecurity=False).hexdigest()
 
 
 def looks_like_torrent(data: bytes) -> bool:

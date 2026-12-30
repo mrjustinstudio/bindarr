@@ -121,7 +121,7 @@ class QuietSocket {
   removeEventListener() {}
 }
 
-function renderApp() {
+function renderApp(path = '/wanted') {
   const bodies = {
     '/api/auth/status': { method: 'none', logged_in: true },
     '/api/queue/attention': { failed: 1, stuck: 0, wanted: 3 },
@@ -134,7 +134,7 @@ function renderApp() {
       : new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
   }));
   render(
-    <MemoryRouter initialEntries={['/wanted']}>
+    <MemoryRouter initialEntries={[path]}>
       <Routes>
         <Route element={<App />}>
           <Route path="*" element={<p>Page</p>} />
@@ -145,17 +145,17 @@ function renderApp() {
 }
 
 describe('app shell', () => {
-  it('has a menu button that opens the book tabs and every page', async () => {
-    renderApp();
+  it('has a menu button that opens every page, with the library open on a book page', async () => {
+    renderApp('/ebooks');
     const opener = await screen.findByRole('button', { name: 'Open menu' });
     expect(opener).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(opener);
     expect(opener).toHaveAttribute('aria-expanded', 'true');
     const menu = screen.getByRole('dialog', { name: 'Menu' });
-    for (const name of ['eBooks', 'AudioBooks', 'Comics', 'Magazines', 'Authors', 'Series', 'History', 'Settings']) {
+    for (const name of ['Library', 'eBooks', 'Audiobooks', 'Comics', 'Manga', 'Magazines', 'Authors', 'Series', 'Settings', 'System']) {
       expect(within(menu).getByRole('link', { name })).toBeInTheDocument();
     }
-    expect(within(menu).getByRole('button', { name: /Keyboard Shortcuts/ })).toBeInTheDocument();
+    expect(within(menu).getByRole('button', { name: /Keyboard shortcuts/ })).toBeInTheDocument();
     await waitFor(() => expect(within(menu).getByLabelText('Activity: 1 failed')).toBeInTheDocument());
     fireEvent.click(within(menu).getByRole('link', { name: 'Authors' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
@@ -170,6 +170,12 @@ describe('app shell', () => {
     expect(localStorage.getItem('bindarr-sidebar-collapsed')).toBe('1');
     // Folded links keep their names for screen readers and as tooltips.
     expect(screen.getByRole('link', { name: 'Authors' })).toHaveAttribute('title', 'Authors');
+  });
+
+  it('has no book tabs in the header any more', async () => {
+    renderApp();
+    await screen.findByRole('button', { name: 'Open menu' });
+    expect(screen.queryByRole('navigation', { name: 'Books' })).not.toBeInTheDocument();
   });
 
   it('has no bottom tab bar any more', async () => {

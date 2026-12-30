@@ -20,6 +20,7 @@ import hashlib
 import json
 import re
 import shutil
+import os
 import time
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
@@ -27,6 +28,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 from .base import DownloadClientUnavailable, DownloadJob, SettingField, setting
 from .sabnzbd import fetch_nzb
 from .torrentfile import resolve, torrent_name
+from ..words import keep
 
 SETTLE_SECONDS = 60
 
@@ -107,13 +109,27 @@ class _Blackhole:
             raise DownloadClientUnavailable(f"Can't write to the watch folder: {e.strerror or e}") from None
         return {"version": ""}
 
+    def _inside_completed(self, name: str) -> Path | None:
+        """Where the program saves a release called `name`, or None when the
+        name (the release's own, from a stranger) would point outside the
+        completed folder: "/etc", "../../media", a NUL."""
+        if not name or "\x00" in name or Path(name).is_absolute() or ".." in Path(name).parts:
+            return None
+        root = os.path.abspath(self.completed)
+        path = os.path.abspath(os.path.join(root, name))
+        try:
+            inside = os.path.commonpath([root, path]) == root and path != root
+        except ValueError:
+            inside = False
+        return Path(path) if inside else None
+
     async def list(self, category: str | None = None) -> list[DownloadJob]:
         now = time.time()
         jobs: list[DownloadJob] = []
         for job_id, e in self._load().items():
-            path = self.completed / e["name"]
+            path = self._inside_completed(e["name"])
             state, progress, size, done = "queuedDL", 0.0, None, False
-            if path.exists():
+            if path is not None and path.exists():
                 newest, size = _newest_and_size(path)
                 if now - newest >= SETTLE_SECONDS:
                     state, progress, done = "completed", 1.0, True
@@ -178,25 +194,25 @@ class TorrentBlackholeClient(_Blackhole):
     fields = (
         SettingField(
             key=TORRENT_WATCH_KEY,
-            label="Watch folder",
+            label=keep("Watch folder"),
             placeholder="/downloads/watch",
-            help="Bindarr puts .torrent files here for your torrent program to pick up.",
+            help=keep("Bindarr puts .torrent files here for your torrent program to pick up."),
         ),
         SettingField(
             key=TORRENT_DONE_KEY,
-            label="Completed folder",
+            label=keep("Completed folder"),
             placeholder="/downloads/complete",
-            help="Where your torrent program puts finished downloads, as Bindarr sees it.",
+            help=keep("Where your torrent program puts finished downloads, as Bindarr sees it."),
         ),
         SettingField(
             key=TORRENT_MAGNET_KEY,
-            label="Save magnet links as .magnet files",
+            label=keep("Save magnet links as .magnet files"),
             kind="bool",
             default="true",
-            help="Off: releases that are only a magnet link are skipped.",
+            help=keep("Off: releases that are only a magnet link are skipped."),
         ),
     )
-    note = "Seeding is up to your torrent program. A download is imported once it has stopped changing for a minute."
+    note = keep("Seeding is up to your torrent program. A download is imported once it has stopped changing for a minute.")
 
     def __init__(self, watch_folder: str, completed_folder: str, save_magnet_files: bool = True) -> None:
         super().__init__(watch_folder, completed_folder)
@@ -243,18 +259,18 @@ class UsenetBlackholeClient(_Blackhole):
     fields = (
         SettingField(
             key=USENET_WATCH_KEY,
-            label="Watch folder",
+            label=keep("Watch folder"),
             placeholder="/downloads/nzb-watch",
-            help="Bindarr puts .nzb files here for your Usenet program to pick up.",
+            help=keep("Bindarr puts .nzb files here for your Usenet program to pick up."),
         ),
         SettingField(
             key=USENET_DONE_KEY,
-            label="Completed folder",
+            label=keep("Completed folder"),
             placeholder="/downloads/complete",
-            help="Where your Usenet program puts finished downloads (named after the .nzb), as Bindarr sees it.",
+            help=keep("Where your Usenet program puts finished downloads (named after the .nzb), as Bindarr sees it."),
         ),
     )
-    note = "A download is imported once it has stopped changing for a minute."
+    note = keep("A download is imported once it has stopped changing for a minute.")
 
     @staticmethod
     def is_configured() -> bool:
@@ -274,7 +290,8 @@ class UsenetBlackholeClient(_Blackhole):
             raise DownloadClientUnavailable("Usenet Blackhole needs an NZB download link")
         filename, nzb = await fetch_nzb(magnet_or_url)
         name = _nzb_name(magnet_or_url, filename)
-        job_id = "nzb-" + hashlib.sha1(magnet_or_url.encode("utf-8")).hexdigest()[:16]
+        # A name for the job, not a protection: sha1 is fine here.
+        job_id = "nzb-" + hashlib.sha1(magnet_or_url.encode("utf-8"), usedforsecurity=False).hexdigest()[:16]
         f = self._write(f"{name}.nzb", nzb)
         # Usenet programs name the finished folder after the .nzb file.
         self._remember(job_id, name, f)
@@ -287,4 +304,5 @@ def _nzb_name(url: str, filename: str) -> str:
         q = parse_qs(urlparse(url).query)
         name = (q.get("file") or q.get("title") or [""])[0] or Path(urlparse(url).path).name
     name = re.sub(r"\.nzb$", "", unquote(name).strip(), flags=re.I)
-    return _safe(name or hashlib.sha1(url.encode("utf-8")).hexdigest()[:16])
+    # A file name, not a protection: sha1 is fine here.
+    return _safe(name or hashlib.sha1(url.encode("utf-8"), usedforsecurity=False).hexdigest()[:16])

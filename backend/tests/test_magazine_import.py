@@ -109,4 +109,5 @@ def test_magazine_import_end_to_end(tmp_path, monkeypatch):
         dest = Path(edition.file_path)
         assert dest.is_file()
         assert dest.read_bytes() == b"magazine pdf bytes"
-        assert "magazines" in dest.parts
+        # Kavita layout: Magazines/<title>/... (no series here, so straight under Magazines)
+        assert "Magazines" in dest.parts

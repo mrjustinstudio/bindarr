@@ -42,7 +42,7 @@ Docker Hub.
 
 Registry → switch the dropdown to **GHCR** → search `bindarr` →
 select `mrjustinstudio/bindarr` → **Download**. When prompted for a
-tag pick a version such as `0.7.0` (or `latest` to follow the newest release).
+tag pick a version such as `0.7.1` (or `latest` to follow the newest release).
 
 ### 3. Prepare the host folders
 
@@ -91,7 +91,7 @@ Open `http://<synology-ip>:8000` in a browser. The first page asks you
 to create the admin account (username and a password of at least 8
 characters); nothing else works until that's done. Then you land on the
 Dashboard with empty stats. Health probe: `http://<synology-ip>:8000/api/system/status`
-should return `{"app":"bindarr","version":"0.7.0",...}`.
+should return `{"app":"bindarr","version":"0.7.1",...}`.
 
 ---
 
@@ -130,7 +130,7 @@ The shipped compose file uses `ghcr.io/mrjustinstudio/bindarr:latest`,
 maps `8000:8000`, mounts `./data:/data`, and sets
 `BINDARR_DATA_DIR=/data` and `PUID`/`PGID` (default 1000). Edit it before
 `up`: set `PUID`/`PGID` to your IDs, and add a separate `/library` mount
-or a pinned tag (`:0.7.0`) if you want.
+or a pinned tag (`:0.7.1`) if you want.
 
 ### 4. Bring it up
 
@@ -145,7 +145,7 @@ Reach `http://<synology-ip>:8000` and create the admin account.
 
 ## First-run configuration
 
-Open Settings (gear icon, sidebar bottom) and walk through:
+Open Settings (gear icon in the sidebar, above System) and walk through:
 
 1. **Host tab** — confirm Bind / Port reflect what you expect; adjust
    Log Level if you want debug output.
@@ -161,7 +161,7 @@ Open Settings (gear icon, sidebar bottom) and walk through:
 3. **Quality tab** — review the four per-format quality profiles
    (ebook / audiobook / comic / magazine). Defaults work; reorder
    format priority if you have a preference.
-4. **Schedules tab** — defaults are sensible (watcher 30s, grab
+4. **System → Tasks** — defaults are sensible (watcher 30s, grab
    30min, discovery 6h, rescan 24h). Tighten under "Show Advanced"
    if you want.
 5. **Notifications** — Discord webhook, ntfy, Slack, Pushover, SMTP
@@ -170,7 +170,7 @@ Open Settings (gear icon, sidebar bottom) and walk through:
    integrations (downloaders, requesters). Sign-in (Forms) is on from
    the first run; you can change the password here, or turn sign-in off
    if Bindarr only runs on a network you trust.
-7. **Save Changes** — every staged edit lands in one shot when you
+7. **Save changes** — every staged edit lands in one shot when you
    click the green button at the top.
 
 After saving, click **Test connection** under each integration to
@@ -182,7 +182,7 @@ confirm the credentials work.
 
 Bindarr auto-snapshots the SQLite DB every 24h to
 `/data/backups/bindarr-YYYYMMDD-HHMMSS.db` and keeps the most recent
-N (default 7, tunable in Settings → Maintenance → Backups).
+N (default 7, set in System → Backup).
 
 Manual snapshot anytime:
 
@@ -235,8 +235,8 @@ include schema migrations.
 | `Permission denied` writing to `/data` or the library | Bindarr runs as `PUID`:`PGID`, not root. It hands `/data` to that user on start, but never changes a separate `/library` mount. Set `PUID`/`PGID` to the folder's owner (`id <user>` over SSH), or give that user write access in File Station. |
 | Imports use twice the disk space | Bindarr couldn't hardlink the download, so it copied it. Run Bindarr as the same user as your download client, with downloads and library on the same volume. |
 | Connections tab tests fail with "connection refused" | Prowlarr or download client URL points at a host the container can't reach. From the container's perspective, `localhost` means the container itself, not the Synology — use the Synology's LAN IP or the docker network alias. |
-| `Test connection` button is greyed out | You have unsaved changes in Settings — the test would hit stale config. Click Save Changes first. |
-| Forgot the password | Container Manager → bindarr → **Action** → **Open Terminal** (or `docker exec -it bindarr sh`), run `bindarr reset-auth`, restart, and create a new account on the first page. |
+| `Test connection` button is greyed out | You have unsaved changes in Settings — the test would hit stale config. Click Save changes first. |
+| Forgot the password | Ask an admin to reset it in **Settings → Users**. If no admin can sign in: Container Manager → bindarr → **Action** → **Open Terminal** (or `docker exec -it bindarr sh`), run `bindarr reset-auth`, restart, and create a new admin on the first page (it removes every account). |
 | Browser warns about HTTPS cert | Bindarr serves plain HTTP; if you want HTTPS, front it with a reverse proxy (Caddy, Nginx, Synology's built-in reverse proxy under Control Panel → Login Portal → Advanced). |
 
 ---

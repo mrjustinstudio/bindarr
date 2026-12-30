@@ -19,7 +19,7 @@ class ProwlarrUnavailable(RuntimeError):
 
 
 # A Prowlarr search waits for its slowest indexer; some public ones take
-# 15-30 s. Settings > Connections > Prowlarr can change it.
+# 15-30 s. Settings > Indexers can change it.
 DEFAULT_TIMEOUT_SECONDS = 60
 MIN_TIMEOUT_SECONDS = 10
 MAX_TIMEOUT_SECONDS = 300
@@ -76,7 +76,7 @@ class ProwlarrIndexer:
         api_key = runtime_config.get_with_fallback("prowlarr_api_key")
         if not url or not api_key:
             raise ProwlarrUnavailable(
-                "Prowlarr URL and API key are required. Set them in Settings."
+                "Prowlarr URL and API key are required. Set them in Settings > Indexers."
             )
         return cls(
             url,

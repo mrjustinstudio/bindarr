@@ -21,6 +21,7 @@ import httpx
 
 from .base import DownloadClientUnavailable, DownloadJob, SettingField, http_error, setting
 from .torrentfile import resolve
+from ..words import keep
 
 URL_KEY = "flood_url"
 USER_KEY = "flood_username"
@@ -28,10 +29,10 @@ PASS_KEY = "flood_password"
 DIR_KEY = "flood_directory"
 
 FIELDS = (
-    SettingField(key=URL_KEY, label="Flood URL", placeholder="http://localhost:3000"),
-    SettingField(key=USER_KEY, label="Username"),
-    SettingField(key=PASS_KEY, label="Password", secret=True),
-    SettingField(key=DIR_KEY, label="Download folder (optional)", placeholder="/downloads/bindarr"),
+    SettingField(key=URL_KEY, label=keep("Flood URL"), placeholder="http://localhost:3000"),
+    SettingField(key=USER_KEY, label=keep("Username")),
+    SettingField(key=PASS_KEY, label=keep("Password"), secret=True),
+    SettingField(key=DIR_KEY, label=keep("Download folder (optional)"), placeholder="/downloads/bindarr"),
 )
 
 
@@ -40,7 +41,7 @@ class FloodClient:
     label = "Flood"
     protocol = "torrent"
     fields = FIELDS
-    note = "Seeding limits come from the torrent client behind Flood."
+    note = keep("Seeding limits come from the torrent client behind Flood.")
 
     @staticmethod
     def is_configured() -> bool:

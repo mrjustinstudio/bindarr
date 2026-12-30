@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse
 
 from ..services import logbuffer
+from ..words import tr
 
 router = APIRouter()
 
@@ -20,7 +21,7 @@ def get_logs(
     limit: int = Query(200, ge=1, le=1000),
 ) -> dict:
     if level and not logbuffer.level_number(level):
-        raise HTTPException(status_code=400, detail=f"Unknown level {level!r}")
+        raise HTTPException(status_code=400, detail=tr("Unknown level {level}", level=repr(level)))
     entries = logbuffer.buffer.query(level=level, q=q, before_id=before_id, limit=limit)
     return {
         "entries": entries,

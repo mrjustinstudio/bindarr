@@ -7,7 +7,7 @@ or nothing. ``POST /want`` asks for a run (followed from then on, so new
 issues come too), a story arc or one issue; ``POST /progress`` says how far
 along that is.
 
-Needs the ComicVine API key (Settings > Connections). Its answers are kept
+Needs the ComicVine API key (Settings > Metadata). Its answers are kept
 for a day; what the library has is read fresh every time.
 """
 
@@ -50,7 +50,7 @@ def _provider() -> ComicVineProvider:
         return ComicVineProvider.from_config()
     except ComicVineUnavailable as e:
         raise HTTPException(
-            status_code=503, detail="Add a ComicVine API key in Settings > Connections first."
+            status_code=400, detail="Add a ComicVine API key in Settings > Metadata first."
         ) from e
 
 

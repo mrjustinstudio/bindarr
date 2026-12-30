@@ -39,7 +39,7 @@ def _key(loop_name: str, suffix: str) -> str:
 
 
 def is_paused(loop_name: str) -> bool:
-    """True when the operator has paused this loop via Settings → Schedules.
+    """True when the operator has paused this loop via System → Tasks.
 
     Each loop wrapper calls this at the top of every iteration; when
     True it skips running the loop body but still honors the interval

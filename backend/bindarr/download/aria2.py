@@ -23,15 +23,16 @@ import httpx
 
 from .base import DownloadClientUnavailable, DownloadJob, SettingField, http_error, setting
 from .torrentfile import resolve
+from ..words import keep
 
 URL_KEY = "aria2_url"
 SECRET_KEY = "aria2_secret"
 DIR_KEY = "aria2_directory"
 
 FIELDS = (
-    SettingField(key=URL_KEY, label="aria2 RPC URL", placeholder="http://localhost:6800/jsonrpc"),
-    SettingField(key=SECRET_KEY, label="RPC secret", secret=True, help="aria2's --rpc-secret, if you set one."),
-    SettingField(key=DIR_KEY, label="Download folder (optional)", placeholder="/downloads/bindarr"),
+    SettingField(key=URL_KEY, label=keep("aria2 RPC URL"), placeholder="http://localhost:6800/jsonrpc"),
+    SettingField(key=SECRET_KEY, label=keep("RPC secret"), secret=True, help=keep("aria2's --rpc-secret, if you set one.")),
+    SettingField(key=DIR_KEY, label=keep("Download folder (optional)"), placeholder="/downloads/bindarr"),
 )
 
 _KEYS = [
@@ -62,7 +63,7 @@ class Aria2Client:
     label = "aria2"
     protocol = "torrent"
     fields = FIELDS
-    note = "Seeding limits come from aria2\u2019s own --seed-ratio and --seed-time. Removing a download leaves its files."
+    note = keep("Seeding limits come from aria2\u2019s own --seed-ratio and --seed-time. Removing a download leaves its files.")
 
     @staticmethod
     def is_configured() -> bool:

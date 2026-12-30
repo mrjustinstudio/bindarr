@@ -14,3 +14,10 @@ describe('phones', () => {
     expect(css).toMatch(/font-size:\s*16px/);
   });
 });
+
+describe('on/off switches on phones', () => {
+  it('keep their pill shape and a 44 px tap area', () => {
+    expect(css).toMatch(/button\[role='switch'\]\s*\{\s*min-height:\s*0;\s*min-width:\s*0;/);
+    expect(css).toMatch(/button\[role='switch'\]::before\s*\{[^}]*height:\s*44px;/);
+  });
+});

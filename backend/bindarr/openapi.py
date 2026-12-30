@@ -25,7 +25,7 @@ from . import __version__
 SUMMARY = "Search, add and follow books, and see what Bindarr is downloading."
 
 DESCRIPTION = """\
-Bindarr finds and downloads ebooks, audiobooks, comics and magazines, the way Radarr and Sonarr
+Bindarr finds and downloads ebooks, audiobooks, comics, manga and magazines, the way Radarr and Sonarr
 do for movies and TV. One book can want more than one format at once (the ebook and the
 audiobook of the same title), and each format is grabbed and imported on its own.
 
@@ -35,6 +35,7 @@ and scripts. An app can:
 - search for books, authors, series and comics, and see which are already in the library,
 - add a book in one or more formats, change what it wants, or remove it,
 - follow authors and series, and refresh them,
+- add a manga (from AniList) and want its volumes, or a magazine and want its issues,
 - see the wanted list and start a search,
 - follow downloads, history and the release calendar,
 - read Bindarr's reading lists.
@@ -48,23 +49,28 @@ needs it.
 2. Send it on every call in the `X-Api-Key` header. Tools that can't set headers may add
    `?api_key=` to the address instead.
 
-`GET /api/system/status` never needs a key, for health checks. Regenerating the key in Settings
+`GET /api/health` and `GET /api/system/status` never need a key, for health checks. Regenerating the key in Settings
 stops the old one at once.
 
 ## Formats
 
-The four library routes (`/api/ebooks`, `/api/audiobooks`, `/api/comics`, `/api/magazines`)
-are views of the same books. A book that wants the ebook and the audiobook shows in both, with
-the same id, and `PATCH` on either changes the same book. Each book has four flags,
-`want_ebook`, `want_audiobook`, `want_comic` and `want_magazine`, and a `status` Bindarr works
-out from them (wanted, downloading, downloaded).
+The five library routes (`/api/ebooks`, `/api/audiobooks`, `/api/comics`, `/api/manga`,
+`/api/magazines`) are views of the same books. A book that wants the ebook and the audiobook
+shows in both, with the same id, and `PATCH` on either changes the same book. Each book has five
+flags, `want_ebook`, `want_audiobook`, `want_comic`, `want_manga` and `want_magazine`, and a
+`status` Bindarr works out from them (wanted, downloading, downloaded).
+
+A manga is a series whose volumes (and, if asked, chapters not in a volume yet) are each one
+book: find it with `GET /api/manga/lookup`, add it with `POST /api/manga/series`. A magazine is
+a title whose dated issues are each one book: add it with `POST /api/magazines/titles`, and
+want one issue with `POST /api/magazines/titles/{title_id}/issues`.
 
 ## Errors
 
 Errors come back as JSON with a `detail` message:
 
 ```json
-{"detail": "Prowlarr isn't set up. Add it in Settings, Connections."}
+{"detail": "Prowlarr isn't set up. Add it in Settings > Indexers."}
 ```
 
 - `401`: the key is missing or wrong.
@@ -103,7 +109,7 @@ SECURITY_SCHEMES = {
     },
 }
 SIGNED = [{"ApiKey": []}, {"ApiKeyQuery": []}]
-OPEN = {("GET", "/api/system/status")}
+OPEN = {("GET", "/api/system/status"), ("GET", "/api/health")}
 
 TAG_WORDS = {
     "system": "Is Bindarr up, and can it reach its services.",
@@ -112,7 +118,8 @@ TAG_WORDS = {
     "ebooks": "The ebook view of the library.",
     "audiobooks": "The audiobook view of the library.",
     "comics": "The comic view of the library. Each issue is one book.",
-    "magazines": "The magazine view of the library. Each issue is one book.",
+    "magazines": "Magazine titles and their issues. Each issue is one book.",
+    "manga": "Manga from AniList. Each volume (or chapter) is one book.",
     "comicvine": "Comic runs, issues, story arcs and creators from ComicVine (needs a ComicVine key in Bindarr).",
     "authors": "Authors in the library. A monitored author's new books are added by themselves.",
     "series": "Series in the library. A monitored series' new books are added by themselves.",
@@ -128,6 +135,7 @@ _FORMATS = {
     "audiobooks": "audiobook",
     "comics": "comic",
     "magazines": "magazine",
+    "manga": "manga",
 }
 
 
@@ -135,10 +143,21 @@ def _library_words() -> dict[tuple[str, str], tuple[str, str]]:
     words: dict[tuple[str, str], tuple[str, str]] = {}
     for route, kind in _FORMATS.items():
         base = f"/api/{route}"
+        a_kind = ("an " if kind[0] in "aeiou" else "a ") + kind  # an ebook, a comic
         words |= {
             ("GET", base): (
                 f"List books that want the {kind}",
-                f"Every book that wants the {kind} format, with its status, cover and editions.",
+                f"Every book that wants the {kind} format, with its status, cover and editions. "
+                "For a long library ask one page at a time: `limit` (1 to 500) and `offset`, with "
+                "`sort` (`title`, `author`, `status`, `added`) and `dir` (`asc`, `desc`). `q` keeps "
+                "titles or authors containing it; `monitored`, `has_files` and `missing_files` "
+                "(true) narrow it. `X-Total-Count` is every book of this format, `X-Filtered-Count` "
+                "the ones the filter keeps. Without `limit` the whole list comes back.",
+            ),
+            ("GET", f"{base}/ids"): (
+                f"Ids of the {kind} books a filter keeps",
+                "The same filter as the list (`q`, `monitored`, `has_files`, `missing_files`), "
+                "answered with ids only, for acting on every match rather than one page.",
             ),
             ("POST", base): (
                 f"Add a book as a wanted {kind}",
@@ -152,7 +171,7 @@ def _library_words() -> dict[tuple[str, str], tuple[str, str]]:
                 "One book, with its editions (the files Bindarr has) and active downloads.",
             ),
             ("PATCH", f"{base}/{{book_id}}"): (
-                f"Change a {kind}",
+                f"Change {a_kind}",
                 "Change what a book wants or whether it is monitored, for example "
                 '`{"want_audiobook": true}` to want the audiobook too. Only the fields sent change.',
             ),
@@ -163,12 +182,12 @@ def _library_words() -> dict[tuple[str, str], tuple[str, str]]:
                 "are never deleted here.",
             ),
             ("GET", f"{base}/{{book_id}}/releases"): (
-                f"Search releases for a {kind}",
+                f"Search releases for {a_kind}",
                 f"Ask Prowlarr for releases of this book in the {kind} format, scored against the "
                 "quality profile, best first. Needs Prowlarr.",
             ),
             ("POST", f"{base}/{{book_id}}/grab"): (
-                f"Grab a {kind} release",
+                f"Grab {a_kind} release",
                 "Send one release from the releases list to the download client. Needs a download client.",
             ),
         }
@@ -176,9 +195,23 @@ def _library_words() -> dict[tuple[str, str], tuple[str, str]]:
 
 
 PUBLIC: dict[tuple[str, str], tuple[str, str]] = {
+    ("GET", "/api/library-folders"): (
+        "Library folders",
+        "The folders books are kept in: `folders` is a list of `{id, name, online}`; with an "
+        "admin's key each also has `path`, `read_only`, `free_bytes`, `total_bytes` and "
+        "`default_for` (the kinds that go there), plus `defaults` (kind to folder id). To choose "
+        "where a new book's files go, send `library_folder_id` with the add call; an unknown or "
+        "read-only folder is answered 400.",
+    ),
     ("GET", "/api/system/status"): (
         "Status",
         "The app name and version. Never needs a key; use it for health checks.",
+    ),
+    ("GET", "/api/health"): (
+        "Health check",
+        "Only `{\"status\": \"ok\"}` or `\"fail\"` (HTTP 503) and the version, for uptime "
+        "monitors and container health checks. Never needs a key. Fails when the database can't "
+        "be written, the library disk is nearly full, or the database is from a newer build.",
     ),
     ("GET", "/api/system/health"): (
         "Health",
@@ -189,11 +222,13 @@ PUBLIC: dict[tuple[str, str], tuple[str, str]] = {
         "Search for books",
         "Search the metadata sources for a book by title, author or ISBN. `format` picks the "
         "sources (comics ask ComicVine first). With `with_library=true` each result says whether "
-        "the library already has it.",
+        "the library already has it. Every result has `adult`: for manga, AniList's mark (true for "
+        "adult titles, false when AniList says not, null when it didn't say); null for books.",
     ),
     ("GET", "/api/search/lookup"): (
         "Look one book up",
-        "One book by its `provider` and `foreign_id`, with the library's copy of it if there is one.",
+        "One book by its `provider` and `foreign_id`, with the library's copy of it if there is one. "
+        "`candidate.adult` is as in `GET /api/search`.",
     ),
     ("POST", "/api/search/match"): (
         "Find the library's copy of many books",
@@ -285,7 +320,14 @@ PUBLIC: dict[tuple[str, str], tuple[str, str]] = {
     ),
     ("GET", "/api/wanted"): (
         "The wanted list",
-        "Monitored books still missing a format they want. Filter by format and status; paged.",
+        "Monitored books still missing a format they want. Filter by format and status; `q` "
+        "keeps titles or authors containing it. One page at a time with `limit` (1 to 500) and "
+        "`offset`; `X-Total-Count` and `X-Filtered-Count` (after `q`) say how many there are.",
+    ),
+    ("GET", "/api/wanted/counts"): (
+        "Wanted, per format",
+        "How many wanted books still lack each format (`ebook`, `audiobook`, `comic`, "
+        "`magazine`, `manga`), for the same format and status filter as the wanted list.",
     ),
     ("POST", "/api/wanted/bulk/search"): (
         "Search now",
@@ -322,7 +364,93 @@ PUBLIC: dict[tuple[str, str], tuple[str, str]] = {
         "The books on one reading list and what happened to each: added, already in the library, "
         "waiting, not found, or skipped because it was deleted.",
     ),
-} | _library_words()
+} | _library_words() | {
+    ("POST", "/api/manga"): (
+        "Add a manga from a search result",
+        "The same as `POST /api/manga/series`: a manga search result adds the whole manga.",
+    ),
+    ("GET", "/api/manga/lookup"): (
+        "Look a manga up",
+        "Search AniList for a manga by name (no key needed). Each result has `library`: the "
+        "Bindarr manga it already is (`series_id`, how many volumes are wanted and here), or null. "
+        "Light novels aren't listed; they are ebooks. Each result has `adult`: true when AniList "
+        "marks it adult, false when AniList says not, null when it didn't say, never guessed. A "
+        "request app that leaves adult titles out shows only `false`.",
+    ),
+    ("GET", "/api/manga/series"): (
+        "List manga",
+        "Every manga in Bindarr, with how many volumes and chapters are listed, wanted and here.",
+    ),
+    ("POST", "/api/manga/series"): (
+        "Add a manga",
+        "Add a manga from a lookup result (send the result back, with `provider` `anilist`). "
+        "`monitor` says which volumes to want: `all`, `future` (only ones that come out from now "
+        "on) or `none`. `include_chapters` also wants chapters not in a volume yet. Its volumes are "
+        "listed from AniList and MangaDex, and the next auto-grab sweep looks for the wanted ones. "
+        "Adding a manga that is already here returns it.",
+    ),
+    ("GET", "/api/manga/series/{series_id}"): (
+        "Get one manga",
+        "One manga with its volumes and chapters (`items`), each a book.",
+    ),
+    ("PATCH", "/api/manga/series/{series_id}"): (
+        "Change a manga",
+        "`monitor_new` (`all` or `none`) says whether new volumes are wanted; `include_chapters` "
+        "and `monitored` (look for new volumes at all) can be changed too.",
+    ),
+    ("POST", "/api/manga/series/{series_id}/refresh"): (
+        "Refresh a manga",
+        "List the volumes (and chapters) AniList and MangaDex know that aren't listed yet.",
+    ),
+    ("POST", "/api/manga/series/{series_id}/volumes"): (
+        "List volumes by hand",
+        "List volumes 1 to `up_to`, for a manga neither AniList nor MangaDex counts yet.",
+    ),
+    ("POST", "/api/manga/series/{series_id}/search"): (
+        "Search for a manga's volumes",
+        "Search now for every wanted volume that isn't here. Needs Prowlarr and a download client.",
+    ),
+    ("DELETE", "/api/manga/series/{series_id}"): (
+        "Remove a manga",
+        "Volumes with a file stay in the library; the others are removed. Files are never deleted.",
+    ),
+    ("GET", "/api/magazines/titles"): (
+        "List magazines",
+        "Every magazine title, with its issue counts and newest issue.",
+    ),
+    ("POST", "/api/magazines/titles"): (
+        "Add a magazine",
+        "Add a magazine by name. `monitor_new` `all` wants every issue from today on; `none` only "
+        "lists the issues found. Issues are found by searching Prowlarr for the name and reading "
+        "the date in each release (\"Wired - January 2027\"), right away with `search_now` and "
+        "again on each discovery sweep. Older issues found are listed unwanted.",
+    ),
+    ("GET", "/api/magazines/titles/{title_id}"): (
+        "Get one magazine",
+        "One magazine with its issues (`items`), newest first.",
+    ),
+    ("PATCH", "/api/magazines/titles/{title_id}"): (
+        "Change a magazine",
+        "Change its name, cover, `monitor_new` (`all` or `none`), or `monitored` (look for issues at all).",
+    ),
+    ("POST", "/api/magazines/titles/{title_id}/refresh"): (
+        "Look for a magazine's issues",
+        "Search Prowlarr for the magazine now and list the issues found. Needs Prowlarr.",
+    ),
+    ("POST", "/api/magazines/titles/{title_id}/issues"): (
+        "Want one issue",
+        "Want the issue of a date: `2027-01` for a monthly, `2027-01-03` for a weekly. It is listed "
+        "if it wasn't.",
+    ),
+    ("POST", "/api/magazines/titles/{title_id}/search"): (
+        "Search for a magazine's issues",
+        "Search now for every wanted issue that isn't here. Needs Prowlarr and a download client.",
+    ),
+    ("DELETE", "/api/magazines/titles/{title_id}"): (
+        "Remove a magazine",
+        "Issues with a file stay in the library; the others are removed. Files are never deleted.",
+    ),
+}
 
 PUBLIC_PATHS = frozenset(path for _method, path in PUBLIC)
 

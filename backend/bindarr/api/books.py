@@ -12,7 +12,7 @@ import shutil
 from datetime import datetime
 from pathlib import Path
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -22,10 +22,13 @@ from ..db import get_session
 from ..models import BlocklistEntry, Book, Edition, Grab, GrabStatus, MediaFormat, SearchState
 from ..organize import recycle
 from ..organize.importer import render_path
+from ..services import library_folders
+from ..security import who
 from ..services import blocklist, book_status, grab_sweep, import_lists
 from ..services.import_pipeline import measure_path
 from . import _library
 from ._library import BookOut, BookUpdate
+from ..words import tr
 
 log = logging.getLogger(__name__)
 
@@ -35,7 +38,11 @@ router = APIRouter()
 class EditionOut(BaseModel):
     id: int
     format: MediaFormat
+    # Full path on disk: admins only. A User gets None here and only the
+    # file's own name below (DESIGN-RULES A8: no paths for read-only people).
     file_path: str | None
+    has_file: bool = False
+    file_name: str | None = None
     quality: str | None
     size_bytes: int | None
     source: str | None
@@ -68,7 +75,11 @@ _COVER_MIMES = {
 }
 
 
-@router.post("/{book_id}/cover", response_model=BookOut)
+# The biggest cover taken, as a cover fetched from an address (import_pipeline).
+MAX_COVER_UPLOAD = 20 * 1024 * 1024
+
+
+@router.post("/{book_id}/cover", response_model=BookOut, max_body_size=MAX_COVER_UPLOAD + 1024 * 1024)
 async def upload_cover(
     book_id: int,
     file: UploadFile,
@@ -85,7 +96,7 @@ async def upload_cover(
     if not ext:
         raise HTTPException(
             status_code=400,
-            detail=f"unsupported image type: {file.content_type}",
+            detail=tr("unsupported image type: {type}", type=file.content_type),
         )
     dest = _covers_dir() / f"{book_id}{ext}"
     # Drop any prior file with a different extension so the operator
@@ -96,9 +107,11 @@ async def upload_cover(
                 prior.unlink()
             except OSError:
                 pass
-    contents = await file.read()
+    contents = await file.read(MAX_COVER_UPLOAD + 1)
     if not contents:
         raise HTTPException(status_code=400, detail="empty upload")
+    if len(contents) > MAX_COVER_UPLOAD:
+        raise HTTPException(status_code=413, detail=tr("The image is larger than 20 MB."))
     dest.write_bytes(contents)
     book.cover_url = f"/api/books/{book_id}/cover"
     session.commit()
@@ -228,7 +241,7 @@ def delete_book(
             path = Path(edition.file_path)
             try:
                 # To the recycle bin when one is set.
-                if recycle.remove(path, "Book deleted in Bindarr") != "missing":
+                if recycle.remove(path, "Book deleted in Bindarr") in ("recycled", "deleted"):
                     files_deleted += 1
             except Exception as e:
                 log.warning("could not delete %s: %s", path, e)
@@ -284,7 +297,7 @@ def delete_edition(
         path = Path(edition.file_path)
         try:
             # To the recycle bin when one is set.
-            file_deleted = recycle.remove(path, "Edition deleted in Bindarr") != "missing"
+            file_deleted = recycle.remove(path, "Edition deleted in Bindarr") in ("recycled", "deleted")
         except Exception as e:
             log.warning("could not delete %s: %s", path, e)
 
@@ -338,7 +351,7 @@ def update_edition(
     if not candidate.exists():
         raise HTTPException(
             status_code=400,
-            detail=f"path not found on disk: {new_path}",
+            detail=tr("path not found on disk: {path}", path=new_path),
         )
 
     edition.file_path = str(candidate)
@@ -396,7 +409,7 @@ def create_edition(
     if not candidate.exists():
         raise HTTPException(
             status_code=400,
-            detail=f"path not found on disk: {new_path}",
+            detail=tr("path not found on disk: {path}", path=new_path),
         )
 
     existing = (
@@ -409,9 +422,10 @@ def create_edition(
     if existing is not None:
         raise HTTPException(
             status_code=409,
-            detail=(
-                f"an edition for {payload.format.value} already exists with a file_path; "
-                "edit that row's path or remove it first"
+            detail=tr(
+                "an edition for {format} already exists with a file_path; "
+                "edit that row's path or remove it first",
+                format=payload.format.value,
             ),
         )
 
@@ -462,7 +476,11 @@ def rename_edition_preview(
         raise HTTPException(status_code=400, detail="edition has no file_path")
     src = Path(edition.file_path)
     book = _library.get_book(session, book_id)
-    target = render_path(book, edition, source_suffix=src.suffix if src.is_file() else None)
+    try:
+        base = library_folders.rename_base(session, src)
+    except library_folders.FolderError as e:
+        return {"would_rename": False, "from": str(src), "to": str(src), "reason": tr(str(e))}
+    target = render_path(book, edition, source_suffix=src.suffix if src.is_file() else None, base=base)
     if target == src:
         return {"would_rename": False, "from": str(src), "to": str(target)}
     return {
@@ -505,21 +523,26 @@ def rename_edition(
     if not src.exists():
         raise HTTPException(
             status_code=400,
-            detail=f"current path not found on disk: {src}",
+            detail=tr("current path not found on disk: {path}", path=str(src)),
         )
 
     book = _library.get_book(session, book_id)
-    target = render_path(book, edition, source_suffix=src.suffix if src.is_file() else None)
+    try:
+        base = library_folders.rename_base(session, src)
+    except library_folders.FolderError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    target = render_path(book, edition, source_suffix=src.suffix if src.is_file() else None, base=base)
 
     if target == src:
-        return {"renamed": False, "reason": "already at canonical path", "path": str(src)}
+        return {"renamed": False, "reason": tr("already at canonical path"), "path": str(src)}
 
     if target.exists():
         raise HTTPException(
             status_code=409,
-            detail=(
-                f"target path already exists: {target}. Resolve the conflict "
-                "manually before retrying."
+            detail=tr(
+                "target path already exists: {path}. Resolve the conflict "
+                "manually before retrying.",
+                path=str(target),
             ),
         )
 
@@ -539,7 +562,7 @@ def rename_edition(
 
 @router.get("/{book_id}/editions", response_model=list[EditionOut])
 def list_editions(
-    book_id: int, session: Session = Depends(get_session)
+    book_id: int, request: Request, session: Session = Depends(get_session)
 ) -> list[EditionOut]:
     """Editions on disk for this book — what we already have, distinct
     from /releases which surfaces what's available to grab. Includes
@@ -553,11 +576,14 @@ def list_editions(
         .order_by(Edition.format.asc(), Edition.id.asc())
         .all()
     )
+    admin = who(request).is_admin
     return [
         EditionOut(
             id=e.id,
             format=e.format,
-            file_path=e.file_path,
+            file_path=e.file_path if admin else None,
+            has_file=bool(e.file_path),
+            file_name=Path(e.file_path).name if e.file_path else None,
             quality=e.quality,
             size_bytes=e.size_bytes,
             source=e.source,
@@ -637,7 +663,9 @@ def search_again(
     fmt = payload.format
     edition = _copy_of(session, book.id, fmt)
     if edition is None:
-        raise HTTPException(status_code=404, detail=f"Bindarr has no {fmt.value} of that book.")
+        raise HTTPException(
+            status_code=404, detail=tr("Bindarr has no {format} of that book.", format=fmt.value)
+        )
     why = "Reported as bad in Requestarr"
     if payload.reason:
         why = f"{why}: {payload.reason.strip()}"
@@ -652,7 +680,9 @@ def search_again(
     except Exception as e:
         session.rollback()
         log.warning("could not delete %s: %s", path, e)
-        raise HTTPException(status_code=500, detail=f"Bindarr couldn't delete {path.name}.") from e
+        raise HTTPException(
+            status_code=500, detail=tr("Bindarr couldn't delete {name}.", name=path.name)
+        ) from e
     # The editions relationship deletes the row once it leaves the book.
     book.editions.remove(edition)
     book.monitored = True
@@ -664,9 +694,9 @@ def search_again(
     session.flush()
     book_status.recompute(session, book)
     session.commit()
-    background_tasks.add_task(grab_sweep.grab_for_books, [book.id])
+    background_tasks.add_task(grab_sweep.grab_for_books, [book.id], respect_hold=False)
     return {
         "blocked": blocked,
-        "deleted": path.name if gone != "missing" else None,
+        "deleted": path.name if gone in ("recycled", "deleted") else None,
         "searching": True,
     }

@@ -33,11 +33,50 @@ def has_tables() -> bool:
         return False
 
 
+# True when the database was used by a newer Bindarr than this one. This
+# build doesn't know that version's rules (for example books waiting after a
+# move-over), so it starts no searches or downloads by itself
+# (grab_sweep.searching_paused) until Bindarr is updated.
+SCHEMA_AHEAD = False
+
+
 def init_db() -> None:
+    """Make or upgrade the schema: back up an existing database that has
+    numbered migrations to run, create missing tables and nullable columns,
+    then run the migrations (bindarr/migrations.py)."""
+    from pathlib import Path
+
+    from . import migrations
     from . import models  # noqa: F401  — register mappers
 
+    existing = has_tables()
+    if existing and migrations.pending(engine) and migrations.current_version(engine) <= migrations.LATEST:
+        # Only when the engine's file is the one in the data folder (tests
+        # point the data folder elsewhere).
+        try:
+            if engine.url.database and Path(engine.url.database).resolve() == settings.db_path.resolve():
+                from .services import backup
+
+                out = backup.run_backup("before-upgrade")
+                log.info("schema: backed up to %s before upgrading", out["filename"])
+        except Exception:
+            log.exception("schema: backup before upgrade failed; upgrading anyway")
     Base.metadata.create_all(engine)
     _add_missing_columns()
+    if not existing:
+        migrations.mark_all_done(engine)
+        return
+    have = migrations.current_version(engine)
+    global SCHEMA_AHEAD
+    SCHEMA_AHEAD = have > migrations.LATEST
+    if have > migrations.LATEST:
+        log.error(
+            "schema: this database is at version %d, newer than this build knows (%d). "
+            "It was used by a newer Bindarr; nothing was changed.",
+            have, migrations.LATEST,
+        )
+        return
+    migrations.run_pending(engine)
 
 
 def _add_missing_columns() -> None:

@@ -151,3 +151,31 @@ def test_emit_swallows_errors(tmp_path):
     ):
         # Must not raise.
         _maybe_emit_folder_metadata(book, dest, is_folder=False)
+
+
+def test_cover_fetch_is_bounded_and_http_only(tmp_path, monkeypatch):
+    """A cover bigger than 20 MB isn't kept (streamed, never all in memory);
+    a non-http address isn't fetched at all. HTTP is mocked."""
+    import httpx
+    import pytest
+
+    from bindarr.services import import_pipeline as ip
+
+    asked = []
+
+    def handler(request):
+        asked.append(str(request.url))
+        if "huge" in str(request.url):
+            return httpx.Response(200, content=b"x" * (ip.MAX_COVER_BYTES + 1))
+        return httpx.Response(200, content=b"\xff\xd8 a small jpeg")
+
+    real = httpx.Client
+    monkeypatch.setattr(ip.httpx, "Client", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    with pytest.raises(ValueError):
+        ip._write_cover("https://covers.example/huge.jpg", tmp_path / "a.jpg")
+    assert not (tmp_path / "a.jpg").exists()
+    ip._write_cover("https://covers.example/ok.jpg", tmp_path / "b.jpg")
+    assert (tmp_path / "b.jpg").read_bytes().startswith(b"\xff\xd8")
+    ip._write_cover("file:///etc/passwd", tmp_path / "c.jpg")
+    ip._write_cover("/api/books/1/cover", tmp_path / "d.jpg")
+    assert not (tmp_path / "c.jpg").exists() and len(asked) == 2

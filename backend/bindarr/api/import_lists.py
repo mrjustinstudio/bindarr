@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from ..db import get_session
 from ..models import ImportList, ImportListItem
 from ..services import import_lists as svc
+from ..words import tr
 
 router = APIRouter()
 
@@ -151,14 +152,19 @@ def create_list(payload: ImportListIn, session: Session = Depends(get_session)) 
     if payload.kind not in svc.KINDS or payload.kind == "csv":
         raise HTTPException(
             status_code=400,
-            detail=f"kind must be one of {', '.join(k for k in svc.KINDS if k != 'csv')} "
-            "(CSV files go to /import-lists/csv)",
+            detail=tr(
+                "kind must be one of {kinds} (CSV files go to /import-lists/csv)",
+                kinds=", ".join(k for k in svc.KINDS if k != "csv"),
+            ),
         )
     _check_formats(payload.want_ebook, payload.want_audiobook)
     _check_source(payload.kind, payload.source)
     periods = svc.PERIODS.get(payload.kind)
     if periods and (payload.shelf or "").strip() and payload.shelf.strip() not in periods:
-        raise HTTPException(status_code=400, detail=f"period must be one of {', '.join(periods)}")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("period must be one of {periods}", periods=", ".join(periods)),
+        )
     lst = ImportList(
         name=payload.name.strip(),
         kind=payload.kind,
@@ -175,7 +181,7 @@ def create_list(payload: ImportListIn, session: Session = Depends(get_session)) 
     return _out(lst, {})
 
 
-@router.post("/csv", response_model=ImportListOut, status_code=201)
+@router.post("/csv", response_model=ImportListOut, status_code=201, max_body_size=MAX_CSV_BYTES + 1024 * 1024)
 async def upload_csv(
     file: UploadFile = File(...),
     name: str = Form(..., min_length=1, max_length=128),
@@ -199,9 +205,11 @@ async def upload_csv(
     except svc.ListSourceError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     except Exception as e:  # malformed CSV
-        raise HTTPException(status_code=400, detail=f"could not read the file: {e}") from e
+        raise HTTPException(
+            status_code=400, detail=tr("could not read the file: {reason}", reason=str(e))
+        ) from e
     if not entries:
-        raise HTTPException(status_code=400, detail=f"no books on the '{shelf}' shelf in that file")
+        raise HTTPException(status_code=400, detail=tr("no books on the '{shelf}' shelf in that file", shelf=shelf))
     lst = ImportList(
         name=name.strip(),
         kind="csv",
@@ -225,15 +233,26 @@ def update_list(
     lst = _get(session, list_id)
     data = payload.model_dump(exclude_unset=True)
     if lst.kind in svc.RETIRED and data.get("enabled"):
-        raise HTTPException(status_code=409, detail=svc.RETIRED[lst.kind])
+        raise HTTPException(status_code=409, detail=tr(svc.RETIRED[lst.kind]))
     periods = svc.PERIODS.get(lst.kind)
     if periods and data.get("shelf") is not None and data["shelf"].strip() not in periods:
-        raise HTTPException(status_code=400, detail=f"period must be one of {', '.join(periods)}")
+        raise HTTPException(
+            status_code=400,
+            detail=tr("period must be one of {periods}", periods=", ".join(periods)),
+        )
     _check_formats(
         data.get("want_ebook", lst.want_ebook), data.get("want_audiobook", lst.want_audiobook)
     )
     if "source" in data and lst.kind != "csv":
         _check_source(lst.kind, data["source"] or "")
+    if lst.kind == "bindarr" and lst.api_key and "source" in data:
+        from ..services.secret_address import same_address
+
+        new_key = (data.get("api_key") or "").strip()
+        if not same_address(lst.source, data["source"]) and not new_key and data.get("api_key") != "":
+            raise HTTPException(status_code=422, detail=tr(
+                "You changed the address for {name}, so type its key or password again. "
+                "Bindarr never sends a saved one to a new address.", name=lst.name or "Bindarr"))
     for k, v in data.items():
         if k == "source" and lst.kind == "csv":
             continue

@@ -29,6 +29,8 @@ def desired_formats(book: Book) -> set[MediaFormat]:
         out.add(MediaFormat.COMIC)
     if book.want_magazine:
         out.add(MediaFormat.MAGAZINE)
+    if book.want_manga:
+        out.add(MediaFormat.MANGA)
     return out
 
 
@@ -74,6 +76,16 @@ def has_acquired(session: Session, book_id: int, fmt: MediaFormat) -> bool:
         )
         .first()
         is not None
+    )
+
+
+def active_grab_keys(session: Session) -> set[tuple[int, MediaFormat]]:
+    """Every (book, format) with a grab in flight, in one query, for a sweep
+    that would otherwise ask has_active_grab_for_format once per book."""
+    return set(
+        session.query(Grab.book_id, Grab.format)
+        .filter(Grab.status.in_([GrabStatus.GRABBED, GrabStatus.IMPORTING]))
+        .all()
     )
 
 

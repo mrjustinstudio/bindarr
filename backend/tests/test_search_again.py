@@ -36,7 +36,7 @@ def _reset_db(tmp_path, monkeypatch):
 def searched(monkeypatch):
     calls: list[list[int]] = []
 
-    async def fake(book_ids):
+    async def fake(book_ids, respect_hold=True):
         calls.append(list(book_ids))
         return {"checked": len(book_ids), "grabbed": 0}
 
@@ -45,9 +45,11 @@ def searched(monkeypatch):
 
 
 def _book(tmp_path, *, with_grab=True):
-    epub = tmp_path / "Hyperion.epub"
+    # In the library folder (data_dir/library): Bindarr never removes a file outside it.
+    epub = tmp_path / "library" / "Hyperion.epub"
+    epub.parent.mkdir(parents=True, exist_ok=True)
     epub.write_bytes(b"x" * 10)
-    folder = tmp_path / "Hyperion (audio)"
+    folder = tmp_path / "library" / "Hyperion (audio)"
     folder.mkdir()
     (folder / "01.mp3").write_bytes(b"a")
     with SessionLocal() as s:

@@ -9,8 +9,8 @@ type: application
 # Chart version is bumped independently of app version. App version
 # tracks the Bindarr release tag; the release pipeline rewrites both
 # fields on tag push.
-version: 0.7.0
-appVersion: "0.7.0"
+version: 0.8.0-beta.1
+appVersion: "0.8.0-beta.1"
 
 home: https://github.com/mrjustinstudio/bindarr
 sources:

@@ -2,10 +2,23 @@
 
 ## Reporting a problem
 
-Please report security problems privately, by email to **hello@mrjustin.studio**, not in a public
-issue. Say what you found, which version (it's at the bottom of the sidebar, or in `docker logs`),
+Please report security problems privately, not in a public issue, either way:
+
+- on GitHub: the repository's **Security** tab, then **Report a vulnerability**
+  ([open the form](https://github.com/mrjustinstudio/bindarr/security/advisories/new));
+- or by email to **hello@mrjustin.studio**.
+
+Say what you found, which version (it's at the bottom of the sidebar, or in `docker logs`),
 and how to see it happen. You'll get a reply within a week; once it's fixed, the CHANGELOG says so,
 with thanks if you want them.
+
+## Published notices
+
+- 0.7.1: [GHSA-5qwh-86cq-mqwp](https://github.com/mrjustinstudio/bindarr/security/advisories/GHSA-5qwh-86cq-mqwp)
+  and [GHSA-8x8x-q83r-4wr4](https://github.com/mrjustinstudio/bindarr/security/advisories/GHSA-8x8x-q83r-4wr4).
+  Fixed in 0.7.1; update to it or later.
+
+All notices: [Security advisories](https://github.com/mrjustinstudio/bindarr/security/advisories).
 
 ## Versions that get fixes
 

@@ -21,5 +21,5 @@ export default function VersionLabel({ className = '' }) {
     };
   }, []);
   if (!version) return null;
-  return <p className={`text-[11px] text-zinc-400 dark:text-zinc-500 ${className}`}>Bindarr {version}</p>;
+  return <p className={`text-[11px] text-zinc-500 dark:text-zinc-400 ${className}`}>Bindarr {version}</p>;
 }

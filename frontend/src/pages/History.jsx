@@ -1,15 +1,29 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { getJSON, postJSON } from '../api.js';
+import { getJSON, postJSON, withBase } from '../api.js';
+import { confirmAction, toast, toastError } from '../feedback.js';
 import { usePageTitle } from '../usePageTitle.js';
+import { Empty, ErrorCard, Loading } from '../components/states.jsx';
+import { useIsAdmin } from '../me.js';
 import BookDrawer from '../components/BookDrawer.jsx';
+import { Check, Square } from 'lucide-react';
+import { N, labels, t, tp } from '../i18n.js';
 
-const STATUS_LABELS = {
-  grabbed: 'Grabbed',
-  importing: 'Importing',
-  imported: 'Imported',
-  failed: 'Failed',
-};
+const STATUS_LABELS = labels({
+  grabbed: N('Grabbed'),
+  importing: N('Importing'),
+  imported: N('Imported'),
+  failed: N('Failed'),
+});
+
+// Grab.format as shown on a row (the codes stay as they are).
+const FORMAT_LABELS = labels({
+  ebook: N('ebook'),
+  audiobook: N('audiobook'),
+  comic: N('comic'),
+  magazine: N('magazine'),
+  manga: N('manga'),
+});
 
 const STATUS_CLS = {
   grabbed: 'text-zinc-700 bg-zinc-100 dark:text-zinc-200 dark:bg-zinc-800',
@@ -19,10 +33,10 @@ const STATUS_CLS = {
 };
 
 const SINCE_OPTIONS = [
-  { value: '', label: 'All time' },
-  { value: '24h', label: 'Last 24 hours' },
-  { value: '7d', label: 'Last 7 days' },
-  { value: '30d', label: 'Last 30 days' },
+  { value: '', label: N('All time') },
+  { value: '24h', label: N('Last 24 hours') },
+  { value: '7d', label: N('Last 7 days') },
+  { value: '30d', label: N('Last 30 days') },
 ];
 
 function sinceParam(value) {
@@ -35,7 +49,9 @@ function sinceParam(value) {
 }
 
 export default function History() {
-  usePageTitle('History');
+  usePageTitle(t('History'));
+  // Users browse read-only: no select, Retry or Delete.
+  const admin = useIsAdmin();
   const [searchParams, setSearchParams] = useSearchParams();
   const scope = useMemo(() => {
     // URL-driven scope filter — exactly one of author_id / series_id /
@@ -54,9 +70,11 @@ export default function History() {
   }, [searchParams]);
   const [scopeName, setScopeName] = useState(null);
 
-  const [rows, setRows] = useState([]);
+  // null until the first answer: placeholders, not "No history yet".
+  const [rows, setRows] = useState(null);
   const [stats, setStats] = useState(null);
-  const [error, setError] = useState(null);
+  const [loadError, setLoadError] = useState(null);
+  const loaded = useRef(false);
   const [statusFilter, setStatusFilter] = useState('');
   const [sinceWindow, setSinceWindow] = useState('');
   const [indexerFilter, setIndexerFilter] = useState('');
@@ -66,8 +84,6 @@ export default function History() {
   const [activeFormat, setActiveFormat] = useState('ebook');
   const [selected, setSelected] = useState(new Set());
   const [bulkBusy, setBulkBusy] = useState(null); // 'delete' | 'retry' | null
-  const [bulkResult, setBulkResult] = useState(null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
 
   function toggleSelected(id) {
     setSelected((prev) => {
@@ -76,37 +92,41 @@ export default function History() {
       else next.add(id);
       return next;
     });
-    setBulkResult(null);
   }
 
   // ESC clears selection if no overlay/dialog is consuming it.
   useEffect(() => {
     function onKey(e) {
-      if (e.key === 'Escape' && selected.size > 0 && !confirmDelete && !activeBook) {
+      // The confirm dialog takes its own Esc.
+      if (e.key === 'Escape' && selected.size > 0 && !activeBook && !document.querySelector('[role="alertdialog"], [role="dialog"]')) {
         setSelected(new Set());
       }
     }
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [selected.size, confirmDelete, activeBook]);
+  }, [selected.size, activeBook]);
 
   async function bulkAction(kind) {
     if (selected.size === 0) return;
-    if (kind === 'delete' && !confirmDelete) {
-      setConfirmDelete(true);
-      return;
+    if (kind === 'delete') {
+      const n = selected.size;
+      const ok = await confirmAction({
+        title: tp(n, 'Delete {n} history event?', 'Delete {n} history events?'),
+        body: t('They’re taken off History for good. Books and files in your library aren’t touched.'),
+        action: t('Delete'),
+      });
+      if (!ok) return;
     }
     setBulkBusy(kind);
-    setBulkResult(null);
     try {
       const path = kind === 'delete' ? '/queue/bulk/delete' : '/queue/bulk/retry';
       const result = await postJSON(path, { grab_ids: [...selected] });
-      setBulkResult({ kind, result });
+      if (kind === 'retry' && result?.errors?.length > 0) toast.error(summarizeBulk({ kind, result }));
+      else toast(summarizeBulk({ kind, result }));
       setSelected(new Set());
-      setConfirmDelete(false);
       await load();
     } catch (e) {
-      setError(e.message);
+      toastError(e);
     } finally {
       setBulkBusy(null);
     }
@@ -116,7 +136,7 @@ export default function History() {
   // none. Selecting non-failed rows alongside failed ones is fine; the
   // backend silently skips ineligible rows.
   const hasFailedSelected = useMemo(
-    () => rows.some((r) => selected.has(r.id) && r.status === 'failed'),
+    () => (rows || []).some((r) => selected.has(r.id) && r.status === 'failed'),
     [rows, selected],
   );
 
@@ -130,7 +150,7 @@ export default function History() {
   const indexerOptions = useMemo(() => {
     const set = new Set();
     let hasNull = false;
-    for (const r of rows) {
+    for (const r of rows || []) {
       if (r.indexer) set.add(r.indexer);
       else hasNull = true;
     }
@@ -140,9 +160,10 @@ export default function History() {
   }, [rows]);
 
   const visibleRows = useMemo(() => {
-    if (!indexerFilter) return rows;
-    if (indexerFilter === '__none') return rows.filter((r) => !r.indexer);
-    return rows.filter((r) => r.indexer === indexerFilter);
+    const all = rows || [];
+    if (!indexerFilter) return all;
+    if (indexerFilter === '__none') return all.filter((r) => !r.indexer);
+    return all.filter((r) => r.indexer === indexerFilter);
   }, [rows, indexerFilter]);
 
   async function openRow(row) {
@@ -155,7 +176,7 @@ export default function History() {
       setActiveFormat(row.format);
       setActiveBook(book);
     } catch (e) {
-      setError(e.message);
+      toastError(e);
     }
   }
 
@@ -173,10 +194,26 @@ export default function History() {
       ]);
       setRows(rowsRes);
       setStats(statsRes);
-      setError(null);
+      loaded.current = true;
+      setLoadError(null);
     } catch (e) {
-      setError(e.message);
+      // A failed reload (filter change, paging) keeps the rows on screen.
+      if (loaded.current) toastError(e);
+      else setLoadError(e);
     }
+  }
+
+  function retryLoad() {
+    setLoadError(null);
+    load();
+  }
+
+  const filtering = !!(statusFilter || sinceWindow || scope);
+  function clearFilters() {
+    setStatusFilter('');
+    setSinceWindow('');
+    setIndexerFilter('');
+    if (scope) clearScope();
   }
 
   // Whenever filters change, reset to page 0 — operators expect
@@ -226,15 +263,14 @@ export default function History() {
       <div className="rounded-lg border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900 space-y-3">
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div>
-            <h1 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">History</h1>
+            <h1 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">{t('History')}</h1>
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              Reverse-chronological feed of grab events. Most recent state transition wins
-              ({'imported_at'} when present, otherwise {'created_at'}).
+              {t('Everything Bindarr grabbed and imported, newest first.')}
             </p>
           </div>
           {stats && (
             <div className="text-sm tabular-nums text-zinc-700 dark:text-zinc-300">
-              {stats.total} {stats.total === 1 ? 'event' : 'events'}
+              {tp(stats.total, '{n} event', '{n} events')}
             </div>
           )}
         </div>
@@ -242,22 +278,27 @@ export default function History() {
         {scope && (
           <div className="flex items-center gap-2 text-xs">
             <span className="px-2.5 py-1 rounded-full bg-teal-100 text-teal-800 dark:bg-teal-900/50 dark:text-teal-300">
-              Scoped to {scope.kind}: <span className="font-semibold">{scopeName || `#${scope.id}`}</span>
+              {(() => {
+                const name = <span className="font-semibold">{scopeName || `#${scope.id}`}</span>;
+                if (scope.kind === 'author') return t('Scoped to author: {name}', { name });
+                if (scope.kind === 'series') return t('Scoped to series: {name}', { name });
+                return t('Scoped to book: {name}', { name });
+              })()}
             </span>
             <button
               onClick={clearScope}
               className="text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
             >
-              Clear scope
+              {t('Show all history')}
             </button>
-            <span className="text-zinc-400 dark:text-zinc-500">
-              · stats above are unscoped (whole library)
+            <span className="text-zinc-500 dark:text-zinc-400">
+              · {t('the counts are for the whole library')}
             </span>
           </div>
         )}
 
         <div className="flex flex-wrap gap-1.5">
-          <StatusPill label="All" value="" active={statusFilter} onClick={setStatusFilter} count={stats?.total} />
+          <StatusPill label={t('All')} value="" active={statusFilter} onClick={setStatusFilter} count={stats?.total} />
           {Object.entries(STATUS_LABELS).map(([key, label]) => (
             <StatusPill
               key={key}
@@ -280,91 +321,60 @@ export default function History() {
             className="px-2 py-1 rounded-sm bg-white border border-zinc-300 text-sm text-zinc-900 focus:outline-hidden focus:border-teal-600 dark:bg-zinc-950 dark:border-zinc-700 dark:text-zinc-100 dark:focus:border-teal-400"
           >
             {SINCE_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>{opt.label}</option>
+              <option key={opt.value} value={opt.value}>{t(opt.label)}</option>
             ))}
           </select>
         </div>
       </div>
 
-      {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
-
-      {selected.size > 0 && (
+      {admin && selected.size > 0 && (
         <div className="sticky top-2 z-10 rounded-lg border border-teal-300 bg-teal-50/90 backdrop-blur-sm p-3 flex items-center gap-3 flex-wrap dark:border-teal-700/60 dark:bg-teal-950/60">
           <span className="text-sm text-teal-900 dark:text-teal-100">
-            {selected.size} selected
+            {tp(selected.size, '{n} selected', '{n} selected')}
           </span>
           <button
-            onClick={() => setSelected(new Set(rows.map((r) => r.id)))}
+            onClick={() => setSelected(new Set(visibleRows.map((r) => r.id)))}
             className="text-xs text-teal-700 hover:text-teal-900 dark:text-teal-300 dark:hover:text-teal-100"
           >
-            Select all visible
+            {t('Select all visible')}
           </button>
           <button
             onClick={() => setSelected(new Set())}
             className="text-xs text-teal-700 hover:text-teal-900 dark:text-teal-300 dark:hover:text-teal-100"
           >
-            Clear
+            {t('Clear')}
           </button>
           <span className="flex-1" />
           <button
             onClick={() => bulkAction('retry')}
             disabled={bulkBusy !== null || !hasFailedSelected}
-            title={hasFailedSelected ? 'Retry failed grabs in selection (others skip)' : 'Selection has no failed grabs'}
+            title={hasFailedSelected ? t('Retry failed grabs in selection (others skip)') : t('Selection has no failed grabs')}
             className="text-xs px-3 py-1.5 rounded-sm border border-teal-600 text-teal-700 hover:bg-teal-100 disabled:opacity-50 disabled:cursor-not-allowed dark:border-teal-400 dark:text-teal-300 dark:hover:bg-teal-900/50"
           >
-            {bulkBusy === 'retry' ? 'Retrying…' : 'Retry'}
+            {bulkBusy === 'retry' ? t('Retrying…') : t('Retry')}
           </button>
-          {!confirmDelete ? (
-            <button
-              onClick={() => bulkAction('delete')}
-              disabled={bulkBusy !== null}
-              className="text-xs px-3 py-1.5 rounded-sm text-red-600 hover:bg-red-50 disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-950/40"
-            >
-              Delete
-            </button>
-          ) : (
-            <span className="flex items-center gap-1.5">
-              <button
-                onClick={() => bulkAction('delete')}
-                disabled={bulkBusy !== null}
-                className="text-xs px-3 py-1.5 rounded-sm bg-red-600 text-white hover:bg-red-700 disabled:opacity-50"
-              >
-                {bulkBusy === 'delete' ? 'Deleting…' : `Confirm delete ${selected.size}`}
-              </button>
-              <button
-                onClick={() => setConfirmDelete(false)}
-                className="text-xs px-3 py-1.5 rounded-sm border border-zinc-300 text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
-              >
-                Cancel
-              </button>
-            </span>
-          )}
-        </div>
-      )}
-
-      {bulkResult && (
-        <p className="text-sm text-teal-700 dark:text-teal-400">
-          ✓ {summarizeBulk(bulkResult)}
           <button
-            className="ml-2 underline opacity-70"
-            onClick={() => setBulkResult(null)}
+            onClick={() => bulkAction('delete')}
+            disabled={bulkBusy !== null}
+            className="text-xs px-3 py-1.5 rounded-sm text-red-700 hover:bg-red-50 disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-950/40"
           >
-            dismiss
+            {bulkBusy === 'delete' ? t('Deleting…') : t('Delete')}
           </button>
-        </p>
+        </div>
       )}
 
-      {rows.length === 0 ? (
-        <div className="rounded-lg border border-zinc-200 bg-white p-8 text-center dark:border-zinc-800 dark:bg-zinc-900/50">
-          <p className="text-zinc-700 dark:text-zinc-300 mb-1">Nothing to show.</p>
-          <p className="text-sm text-zinc-500 dark:text-zinc-400">
-            History fills in as books get grabbed and imported.
-          </p>
-        </div>
+      {loadError ? (
+        <ErrorCard error={loadError} onRetry={retryLoad} title={t('Couldn’t load history.')} />
+      ) : rows === null ? (
+        <Loading shape="rows" count={8} label={t('Loading history')} />
+      ) : rows.length === 0 && (filtering || page > 0) ? (
+        <Empty compact title={t('No history matches this filter.')} action={{ label: t('Clear the filter'), onClick: clearFilters }} />
+      ) : rows.length === 0 ? (
+        <Empty title={t('No history yet.')} action={{ to: '/wanted', label: t('Go to Wanted') }}>
+          {t('Every grab and import shows here, newest first, once Bindarr starts finding wanted books.')}
+        </Empty>
       ) : visibleRows.length === 0 ? (
-        <p className="text-sm text-zinc-500 dark:text-zinc-400">
-          No history rows for the current indexer filter.
-        </p>
+        <Empty compact title={t('No history matches this indexer.')} action={{ label: t('Show all indexers'), onClick: () => setIndexerFilter('') }} />
       ) : (
         <div className="space-y-1.5">
           {visibleRows.map((r) => (
@@ -372,8 +382,8 @@ export default function History() {
               key={r.id}
               row={r}
               onOpen={() => openRow(r)}
-              selected={selected.has(r.id)}
-              onToggleSelect={() => toggleSelected(r.id)}
+              selected={admin && selected.has(r.id)}
+              onToggleSelect={admin ? () => toggleSelected(r.id) : undefined}
             />
           ))}
         </div>
@@ -383,25 +393,25 @@ export default function History() {
           Next disables when the response is short (server returned fewer
           than PAGE_SIZE rows, so there's nothing past this offset).
           Prev disables on page 0. */}
-      {(page > 0 || rows.length === PAGE_SIZE) && (
+      {rows && (page > 0 || rows.length === PAGE_SIZE) && (
         <div className="flex items-center justify-between gap-3 pt-2">
           <button
             onClick={() => setPage((p) => Math.max(0, p - 1))}
             disabled={page === 0}
             className="text-xs px-3 py-1.5 rounded-sm border border-zinc-300 text-zinc-700 hover:bg-zinc-50 disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
           >
-            ← Prev
+            ← {t('Previous')}
           </button>
           <span className="text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
-            Page {page + 1}
+            {t('Page {n}', { n: page + 1 })}
           </span>
           <button
             onClick={() => setPage((p) => p + 1)}
             disabled={rows.length < PAGE_SIZE}
-            title={rows.length < PAGE_SIZE ? 'No more events past this page' : ''}
+            title={rows.length < PAGE_SIZE ? t('No more events past this page') : ''}
             className="text-xs px-3 py-1.5 rounded-sm border border-zinc-300 text-zinc-700 hover:bg-zinc-50 disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
           >
-            Next →
+            {t('Next')} →
           </button>
         </div>
       )}
@@ -433,12 +443,12 @@ function IndexerFilter({ value, onChange, indexers }) {
     <select
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      title="Filter by indexer"
+      title={t('Filter by indexer')}
       className="px-2 py-1 rounded-sm bg-white border border-zinc-300 text-sm text-zinc-900 focus:outline-hidden focus:border-teal-600 dark:bg-zinc-950 dark:border-zinc-700 dark:text-zinc-100 dark:focus:border-teal-400"
     >
-      <option value="">All indexers</option>
+      <option value="">{t('All indexers')}</option>
       {real.map((i) => <option key={i} value={i}>{i}</option>)}
-      {showNone && <option value="__none">(none)</option>}
+      {showNone && <option value="__none">{t('(none)')}</option>}
     </select>
   );
 }
@@ -450,12 +460,12 @@ function StatusPill({ label, value, active, onClick, count }) {
       onClick={() => onClick(value)}
       className={`text-xs px-2.5 py-1 rounded-full border transition ${
         isActive
-          ? 'bg-teal-600 text-white border-teal-600 dark:bg-teal-500 dark:border-teal-500'
+          ? 'bg-teal-600 text-white border-teal-600 dark:bg-teal-600 dark:border-teal-500'
           : 'border-zinc-300 text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800'
       }`}
     >
       {label}
-      {typeof count === 'number' && <span className="ml-1 opacity-70">{count}</span>}
+      {typeof count === 'number' && <span className="ml-1">{count}</span>}
     </button>
   );
 }
@@ -471,17 +481,19 @@ function HistoryRow({ row, onOpen, selected, onToggleSelect }) {
       onClick={onOpen}
       className={`flex items-center gap-3 rounded-md border bg-white px-3 py-2 cursor-pointer dark:bg-zinc-900 transition ${ringCls}`}
     >
+      {onToggleSelect && (
       <button
-        onClick={(e) => { e.stopPropagation(); onToggleSelect?.(); }}
-        title={selected ? 'Deselect' : 'Select'}
+        onClick={(e) => { e.stopPropagation(); onToggleSelect(); }}
+        title={selected ? t('Deselect') : t('Select')}
         className={`p-1 rounded-sm transition shrink-0 ${
           selected
-            ? 'bg-teal-600/90 text-white hover:bg-teal-700/90 dark:bg-teal-500/90 dark:hover:bg-teal-400/90'
-            : 'text-zinc-400 hover:text-zinc-700 dark:text-zinc-500 dark:hover:text-zinc-200'
+            ? 'bg-teal-600/90 text-white hover:bg-teal-700/90 dark:bg-teal-600/90 dark:hover:bg-teal-700/90'
+            : 'text-zinc-500 hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-200'
         }`}
       >
         <CheckIcon checked={selected} />
       </button>
+      )}
       <Cover url={row.book_cover_url} />
       <div className="flex-1 min-w-0">
         <div className="flex items-baseline gap-2 flex-wrap">
@@ -492,11 +504,11 @@ function HistoryRow({ row, onOpen, selected, onToggleSelect }) {
               className="text-sm text-zinc-900 dark:text-zinc-100 truncate hover:text-teal-700 dark:hover:text-teal-300"
               title={row.book_title || '?'}
             >
-              {row.book_title || 'Unknown book'}
+              {row.book_title || t('Unknown book')}
             </Link>
           ) : (
             <span className="text-sm text-zinc-900 dark:text-zinc-100 truncate" title={row.book_title || '?'}>
-              {row.book_title || 'Unknown book'}
+              {row.book_title || t('Unknown book')}
             </span>
           )}
           <span className="text-xs text-zinc-500 dark:text-zinc-400 truncate">{row.book_author}</span>
@@ -505,7 +517,7 @@ function HistoryRow({ row, onOpen, selected, onToggleSelect }) {
           </span>
         </div>
         <div className="text-xs text-zinc-500 dark:text-zinc-400 truncate" title={row.release_title}>
-          {row.format} · {row.release_title || '—'}
+          {FORMAT_LABELS[row.format] || row.format} · {row.release_title || '—'}
           {row.indexer ? ` · ${row.indexer}` : ''}
         </div>
         {row.error && (
@@ -522,51 +534,46 @@ function HistoryRow({ row, onOpen, selected, onToggleSelect }) {
 }
 
 function CheckIcon({ checked }) {
-  if (checked) {
-    return (
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-        <polyline points="20 6 9 17 4 12" />
-      </svg>
-    );
-  }
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="3" y="3" width="18" height="18" rx="3" ry="3" />
-    </svg>
-  );
+  return checked
+    ? <Check size={14} strokeWidth={3} aria-hidden="true" />
+    : <Square size={14} aria-hidden="true" />;
 }
 
 function summarizeBulk({ kind, result }) {
   if (kind === 'delete') {
-    return `Deleted ${result.deleted} ${result.deleted === 1 ? 'event' : 'events'}.`;
+    return tp(result.deleted, 'Deleted {n} event.', 'Deleted {n} events.');
   }
   if (kind === 'retry') {
-    const parts = [`Retried ${result.retried}`];
-    if (result.skipped > 0) parts.push(`skipped ${result.skipped}`);
-    if (result.errors?.length > 0) parts.push(`${result.errors.length} error${result.errors.length === 1 ? '' : 's'}`);
-    return parts.join(', ') + '.';
+    const vars = { retried: result.retried, skipped: result.skipped };
+    const errorCount = result.errors?.length || 0;
+    const errors = tp(errorCount, '{n} error', '{n} errors');
+    if (result.skipped > 0 && errorCount > 0) return t('Retried {retried}, skipped {skipped}, {errors}.', { ...vars, errors });
+    if (result.skipped > 0) return t('Retried {retried}, skipped {skipped}.', vars);
+    if (errorCount > 0) return t('Retried {retried}, {errors}.', { ...vars, errors });
+    return t('Retried {retried}.', vars);
   }
   return JSON.stringify(result);
 }
 
 function Cover({ url }) {
-  if (url) return <img src={url} alt="" className="w-8 h-12 object-cover rounded-xs shrink-0" />;
+  if (url) return <img src={withBase(url)} alt="" className="w-8 h-12 object-cover rounded-xs shrink-0" />;
   return <div className="w-8 h-12 bg-zinc-100 dark:bg-zinc-800 rounded-xs shrink-0" />;
 }
 
 function formatPath(format) {
-  return ({ ebook: '/ebooks', audiobook: '/audiobooks', comic: '/comics', magazine: '/magazines' })[format] || '/ebooks';
+  return ({ ebook: '/ebooks', audiobook: '/audiobooks', comic: '/comics', magazine: '/magazines', manga: '/manga' })[format] || '/ebooks';
 }
 
 function timeAgo(date) {
   const ms = Date.now() - date.getTime();
   const s = Math.floor(ms / 1000);
-  if (s < 60) return 'just now';
+  if (s < 60) return t('just now');
   const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ago`;
+  if (m < 60) return tp(m, '{n}m ago', '{n}m ago');
   const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h ago`;
+  if (h < 24) return tp(h, '{n}h ago', '{n}h ago');
   const d = Math.floor(h / 24);
-  if (d < 30) return `${d}d ago`;
-  return `${Math.floor(d / 30)}mo ago`;
+  if (d < 30) return tp(d, '{n}d ago', '{n}d ago');
+  const months = Math.floor(d / 30);
+  return tp(months, '{n}mo ago', '{n}mo ago');
 }

@@ -14,6 +14,7 @@ from ..models import Author, Book, MediaFormat
 from ..services import knobs, series_lookup, still_looking
 from ..services.matching import author_key, same_title, wanted_language
 from ._library import find_same_book
+from ..words import tr
 
 router = APIRouter()
 
@@ -246,11 +247,11 @@ async def lookup(
     browser sent back."""
     instance = metadata._resolve_provider(provider)
     if instance is None:
-        raise HTTPException(status_code=404, detail=f"unknown metadata provider {provider}")
+        raise HTTPException(status_code=404, detail=tr("unknown metadata provider {provider}", provider=provider))
     try:
         candidate = await instance.get(foreign_id)
     except Exception as e:  # a provider outage is a 502, not a crash
-        raise HTTPException(status_code=502, detail=f"{provider} lookup failed") from e
+        raise HTTPException(status_code=502, detail=tr("{provider} lookup failed", provider=provider)) from e
     if candidate is None:
         raise HTTPException(status_code=404, detail="book not found at provider")
     book = library_book(session, candidate)

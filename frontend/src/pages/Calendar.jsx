@@ -1,26 +1,63 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { getJSON } from '../api.js';
+import { getJSON, withBase } from '../api.js';
 import { usePageTitle } from '../usePageTitle.js';
 import BookDrawer from '../components/BookDrawer.jsx';
+import { toast, toastError } from '../feedback.js';
+import { Empty, ErrorCard, Loading } from '../components/states.jsx';
+import { useIsAdmin } from '../me.js';
+import { CalendarDays, Check, ChevronLeft, ChevronRight, List } from 'lucide-react';
+import { N, labels, t, tp } from '../i18n.js';
 
-const FORMATS = ['ebook', 'audiobook', 'comic', 'magazine'];
-const FORMAT_LABELS = {
-  ebook: 'eBook',
-  audiobook: 'Audiobook',
-  comic: 'Comic',
-  magazine: 'Magazine',
-};
+const FORMATS = ['ebook', 'audiobook', 'comic', 'manga', 'magazine'];
+const FORMAT_LABELS = labels({
+  ebook: N('eBook'),
+  audiobook: N('Audiobook'),
+  comic: N('Comic'),
+  magazine: N('Magazine'),
+  manga: N('Manga'),
+});
+
+// Book.status as shown on the badge (the codes stay as they are).
+const STATUS_LABELS = labels({
+  wanted: N('wanted'),
+  downloading: N('downloading'),
+  downloaded: N('downloaded'),
+  missing: N('missing'),
+});
 
 export default function Calendar() {
-  usePageTitle('Calendar');
-  const [books, setBooks] = useState([]);
-  const [error, setError] = useState(null);
+  usePageTitle(t('Calendar'));
+  // Users can't add books, so their empty calendar has no Add button.
+  const admin = useIsAdmin();
+  // null until the first load answers: placeholders, not "No books".
+  const [books, setBooks] = useState(null);
+  const [loadError, setLoadError] = useState(null);
+  const loaded = useRef(false);
   const [monitoredOnly, setMonitoredOnly] = useState(false);
   const [hidePast, setHidePast] = useState(false);
   const [activeFormats, setActiveFormats] = useState(new Set());
   const [authorFilter, setAuthorFilter] = useState('');
   const [activeBook, setActiveBook] = useState(null);
+  // Month (a grid, as in Radarr and Sonarr) or List (grouped by month);
+  // remembered per browser.
+  const [view, setView] = useState(() => {
+    try { return localStorage.getItem(VIEW_KEY) || 'month'; } catch { return 'month'; }
+  });
+  const [shown, setShown] = useState(() => {
+    const now = new Date();
+    return { year: now.getFullYear(), month: now.getMonth() };
+  });
+  function chooseView(v) {
+    setView(v);
+    try { localStorage.setItem(VIEW_KEY, v); } catch { /* private mode */ }
+  }
+  function stepMonth(by) {
+    setShown(({ year, month }) => {
+      const d = new Date(year, month + by, 1);
+      return { year: d.getFullYear(), month: d.getMonth() };
+    });
+  }
   // Auto-scroll happens once per page mount (or refilter) — re-scrolling
   // on every books re-fetch would yank the operator's reading position.
   const didAutoScroll = useRef(false);
@@ -31,9 +68,25 @@ export default function Calendar() {
       if (monitoredOnly) params.append('monitored_only', 'true');
       const data = await getJSON(`/calendar?${params.toString()}`);
       setBooks(data);
+      loaded.current = true;
+      setLoadError(null);
     } catch (e) {
-      setError(e.message);
+      // A failed first load shows the error card; a failed reload keeps
+      // the calendar on screen and says so in a toast.
+      if (loaded.current) toastError(e);
+      else setLoadError(e);
     }
+  }
+
+  function retryLoad() {
+    setLoadError(null);
+    load();
+  }
+
+  function clearFilters() {
+    setMonitoredOnly(false);
+    setActiveFormats(new Set());
+    setAuthorFilter('');
   }
 
   useEffect(() => {
@@ -55,7 +108,7 @@ export default function Calendar() {
   // is a case-insensitive substring match.
   const filtered = useMemo(() => {
     const author = authorFilter.trim().toLowerCase();
-    return books.filter((b) => {
+    return (books || []).filter((b) => {
       if (activeFormats.size > 0) {
         const matches = [...activeFormats].some((f) => b[`want_${f}`]);
         if (!matches) return false;
@@ -92,7 +145,7 @@ export default function Calendar() {
   // "what's coming up now" rather than the top of an arbitrarily-old
   // upcoming list. Scrolls once per visit; re-fetches don't re-scroll.
   useEffect(() => {
-    if (didAutoScroll.current) return;
+    if (view !== 'list' || didAutoScroll.current) return;
     if (upcomingKeys.length === 0 && pastKeys.length === 0) return;
     const today = new Date();
     const currentKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
@@ -110,14 +163,14 @@ export default function Calendar() {
       el.scrollIntoView({ behavior: 'auto', block: 'start' });
     }
     didAutoScroll.current = true;
-  }, [upcomingKeys, pastKeys]);
+  }, [upcomingKeys, pastKeys, view]);
 
   // Counts per format across the *unfiltered* set so the pill counts
   // don't shift around as the operator narrows things down.
   const formatCounts = useMemo(() => {
     const out = {};
     for (const f of FORMATS) {
-      out[f] = books.filter((b) => b[`want_${f}`]).length;
+      out[f] = (books || []).filter((b) => b[`want_${f}`]).length;
     }
     return out;
   }, [books]);
@@ -127,13 +180,28 @@ export default function Calendar() {
       <div className="rounded-lg border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900 space-y-3">
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div>
-            <h1 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Calendar</h1>
+            <h1 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">{t('Calendar')}</h1>
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              Books grouped by publish month. Date precision varies — providers return year only, year-month, or full date; year-only entries anchor to January.
+              {t('Books by the day they come out. Some sources give only a year, or a year and month; those show on the first of the month (January for a year).')}
             </p>
             <SubscribeIcs monitoredOnly={monitoredOnly} />
           </div>
           <div className="flex items-center gap-4 flex-wrap">
+            <div role="group" aria-label={t('View')} className="inline-flex rounded-md border border-zinc-300 dark:border-zinc-700 overflow-hidden">
+              {[['month', t('Month'), CalendarDays], ['list', t('List'), List]].map(([v, label, Icon]) => (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => chooseView(v)}
+                  aria-pressed={view === v}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-sm ${view === v
+                    ? 'bg-teal-600 text-white dark:bg-teal-600'
+                    : 'text-zinc-700 hover:bg-zinc-50 dark:text-zinc-300 dark:hover:bg-zinc-800'}`}
+                >
+                  <Icon size={16} aria-hidden="true" /> {label}
+                </button>
+              ))}
+            </div>
             <label className="flex items-center gap-2 text-sm text-zinc-700 dark:text-zinc-300">
               <input
                 type="checkbox"
@@ -141,17 +209,17 @@ export default function Calendar() {
                 onChange={(e) => setMonitoredOnly(e.target.checked)}
                 className="accent-teal-600 dark:accent-teal-400"
               />
-              Monitored only
+              {t('Monitored only')}
             </label>
-            <label className="flex items-center gap-2 text-sm text-zinc-700 dark:text-zinc-300">
+            {view === 'list' && <label className="flex items-center gap-2 text-sm text-zinc-700 dark:text-zinc-300">
               <input
                 type="checkbox"
                 checked={hidePast}
                 onChange={(e) => setHidePast(e.target.checked)}
                 className="accent-teal-600 dark:accent-teal-400"
               />
-              Hide past
-            </label>
+              {t('Hide past')}
+            </label>}
           </div>
         </div>
 
@@ -164,11 +232,11 @@ export default function Calendar() {
                 onClick={() => toggleFormat(f)}
                 className={`text-xs px-2.5 py-1 rounded-full border transition ${
                   active
-                    ? 'bg-teal-600 text-white border-teal-600 dark:bg-teal-500 dark:border-teal-500'
+                    ? 'bg-teal-600 text-white border-teal-600 dark:bg-teal-600 dark:border-teal-500'
                     : 'border-zinc-300 text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800'
                 }`}
               >
-                {FORMAT_LABELS[f]} <span className="ml-1 opacity-70 tabular-nums">{formatCounts[f]}</span>
+                {FORMAT_LABELS[f]} <span className="ml-1 tabular-nums">{formatCounts[f]}</span>
               </button>
             );
           })}
@@ -177,7 +245,7 @@ export default function Calendar() {
               onClick={() => setActiveFormats(new Set())}
               className="text-xs px-2.5 py-1 text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
             >
-              Clear formats
+              {t('Clear formats')}
             </button>
           )}
         </div>
@@ -186,7 +254,7 @@ export default function Calendar() {
           <input
             value={authorFilter}
             onChange={(e) => setAuthorFilter(e.target.value)}
-            placeholder="Filter by author…"
+            placeholder={t('Filter by author…')}
             className="px-3 py-1.5 rounded-md bg-white border border-zinc-300 text-zinc-900 placeholder-zinc-400 text-sm focus:outline-hidden focus:border-teal-600 focus:ring-1 focus:ring-teal-600 dark:bg-zinc-950 dark:border-zinc-700 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-teal-400 dark:focus:ring-teal-400"
           />
           {authorFilter && (
@@ -194,36 +262,45 @@ export default function Calendar() {
               onClick={() => setAuthorFilter('')}
               className="text-xs text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
             >
-              Clear
+              {t('Clear')}
             </button>
           )}
-          <span className="text-xs text-zinc-500 dark:text-zinc-400 ml-auto tabular-nums">
-            {filtered.length} of {books.length} {books.length === 1 ? 'book' : 'books'}
-          </span>
+          {books && (
+            <span className="text-xs text-zinc-500 dark:text-zinc-400 ml-auto tabular-nums">
+              {tp(books.length, '{shown} of {n} book', '{shown} of {n} books', { shown: filtered.length })}
+            </span>
+          )}
         </div>
       </div>
 
-      {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
-
-      {books.length === 0 ? (
-        <div className="rounded-lg border border-zinc-200 bg-white p-8 text-center dark:border-zinc-800 dark:bg-zinc-900/50">
-          <p className="text-zinc-700 dark:text-zinc-300 mb-1">No dated books yet.</p>
-          <p className="text-sm text-zinc-500 dark:text-zinc-400">
-            Books added before publish-date support won't show here. Re-add (or wait for a metadata
-            refresh) to populate.
-          </p>
-        </div>
+      {loadError ? (
+        <ErrorCard error={loadError} onRetry={retryLoad} title={t('Couldn’t load the calendar.')} />
+      ) : books === null ? (
+        <Loading shape="cards" label={t('Loading the calendar')} />
+      ) : books.length === 0 && !monitoredOnly ? (
+        <Empty title={t('No books with dates in this range.')} action={admin ? { to: '/ebooks', label: t('Add a book') } : undefined}>
+          {t('Books show here once their sources give a publish date.')}{admin ? ` ${t('A metadata refresh fills in missing dates.')}` : ''}
+        </Empty>
       ) : filtered.length === 0 ? (
-        <p className="text-sm text-zinc-500 dark:text-zinc-400">
-          No books match the current filters.
-        </p>
+        <Empty compact title={t('No books match these filters.')} action={{ label: t('Clear the filters'), onClick: clearFilters }} />
+      ) : view === 'month' ? (
+        <MonthGrid
+          year={shown.year}
+          month={shown.month}
+          books={filtered}
+          onStep={stepMonth}
+          onToday={() => { const now = new Date(); setShown({ year: now.getFullYear(), month: now.getMonth() }); }}
+          onPick={setActiveBook}
+        />
+      ) : upcomingKeys.length === 0 && hidePast ? (
+        <Empty compact title={t('No upcoming books.')} action={{ label: t('Show past books'), onClick: () => setHidePast(false) }} />
       ) : (
         <>
           {upcomingKeys.length > 0 && (
-            <Group label="Upcoming" keys={upcomingKeys} groupMap={groups.upcoming} onPick={setActiveBook} accent />
+            <Group label={t('Upcoming')} keys={upcomingKeys} groupMap={groups.upcoming} onPick={setActiveBook} accent />
           )}
           {pastKeys.length > 0 && !hidePast && (
-            <Group label="Past" keys={pastKeys} groupMap={groups.past} onPick={setActiveBook} />
+            <Group label={t('Past')} keys={pastKeys} groupMap={groups.past} onPick={setActiveBook} />
           )}
         </>
       )}
@@ -235,7 +312,7 @@ export default function Calendar() {
         onChange={(next) => {
           if (next && next.id) {
             setActiveBook(next);
-            setBooks((bs) => bs.map((b) => (b.id === next.id ? next : b)));
+            setBooks((bs) => (bs || []).map((b) => (b.id === next.id ? next : b)));
           }
           load();
         }}
@@ -245,24 +322,145 @@ export default function Calendar() {
   );
 }
 
+const VIEW_KEY = 'bindarr.calendar-view';
+
+// "YYYY-MM-DD" as a local day (new Date("2019-04-02") would be UTC
+// midnight, the day before west of Greenwich).
+function localDay(iso) {
+  const [y, m, d] = String(iso).slice(0, 10).split('-').map(Number);
+  return new Date(y, (m || 1) - 1, d || 1);
+}
+
+function dayKey(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+// The first day of the week for the browser's language (Sunday in the US,
+// Monday in most of Europe). 0 = Sunday.
+function firstWeekday() {
+  try {
+    const loc = new Intl.Locale(navigator.language || 'en-US');
+    const info = loc.getWeekInfo ? loc.getWeekInfo() : loc.weekInfo;
+    if (info?.firstDay) return info.firstDay % 7;
+  } catch { /* older browser */ }
+  return 0;
+}
+
+// A month as a grid of weeks, Radarr-style. On phones the empty days fold
+// away and it reads as a list of the days that have books.
+function MonthGrid({ year, month, books, onStep, onToday, onPick }) {
+  const first = firstWeekday();
+  const offset = (new Date(year, month, 1).getDay() - first + 7) % 7;
+  const inDays = new Date(year, month + 1, 0).getDate();
+  const cells = Math.ceil((offset + inDays) / 7) * 7;
+  const days = Array.from({ length: cells }, (_, i) => new Date(year, month, 1 - offset + i));
+  const byDay = new Map();
+  for (const b of books) {
+    if (!b.published_date) continue;
+    const k = dayKey(localDay(b.published_date));
+    if (!byDay.has(k)) byDay.set(k, []);
+    byDay.get(k).push(b);
+  }
+  const todayKey = dayKey(new Date());
+  const title = new Date(year, month, 1).toLocaleDateString(undefined, { year: 'numeric', month: 'long' });
+  const weekdays = days.slice(0, 7).map((d) => d.toLocaleDateString(undefined, { weekday: 'short' }));
+  const inMonth = books.filter((b) => {
+    if (!b.published_date) return false;
+    const d = localDay(b.published_date);
+    return d.getFullYear() === year && d.getMonth() === month;
+  }).length;
+  const navBtn = 'inline-flex items-center justify-center min-w-9 h-9 px-2 rounded-md border border-zinc-300 text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800';
+  return (
+    <section aria-label={title} className="space-y-3">
+      <div className="flex items-center gap-2 flex-wrap">
+        <button type="button" onClick={() => onStep(-1)} className={navBtn} aria-label={t('Previous month')}><ChevronLeft size={18} aria-hidden="true" /></button>
+        <button type="button" onClick={onToday} className={navBtn}>{t('Today')}</button>
+        <button type="button" onClick={() => onStep(1)} className={navBtn} aria-label={t('Next month')}><ChevronRight size={18} aria-hidden="true" /></button>
+        <h2 className="ml-2 text-base font-semibold text-zinc-900 dark:text-zinc-100">{title}</h2>
+        <span className="ml-auto text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
+          {tp(inMonth, '{n} book this month', '{n} books this month')}
+        </span>
+      </div>
+      <div className="hidden md:grid grid-cols-7 gap-px rounded-lg overflow-hidden border border-zinc-200 bg-zinc-200 dark:border-zinc-800 dark:bg-zinc-800">
+        {weekdays.map((w) => (
+          <div key={w} className="bg-zinc-50 px-2 py-1 text-xs font-medium text-zinc-500 dark:bg-zinc-900 dark:text-zinc-400">{w}</div>
+        ))}
+        {days.map((d) => {
+          const k = dayKey(d);
+          const items = byDay.get(k) || [];
+          const other = d.getMonth() !== month;
+          return (
+            <div key={k} className={`min-h-24 p-1.5 ${other ? 'bg-zinc-50 dark:bg-zinc-950' : 'bg-white dark:bg-zinc-900'}`}>
+              <div className={`text-xs tabular-nums mb-1 ${k === todayKey
+                ? 'inline-flex items-center justify-center w-6 h-6 rounded-full bg-teal-600 text-white font-semibold'
+                : other ? 'text-zinc-400 dark:text-zinc-600' : 'text-zinc-600 dark:text-zinc-300'}`}
+              >
+                {d.getDate()}
+              </div>
+              <ul className="space-y-1">
+                {items.map((b) => <li key={b.id}><DayEntry book={b} onPick={onPick} /></li>)}
+              </ul>
+            </div>
+          );
+        })}
+      </div>
+      <ol className="md:hidden space-y-3">
+        {days.filter((d) => d.getMonth() === month && byDay.has(dayKey(d))).map((d) => (
+          <li key={dayKey(d)}>
+            <h3 className={`text-xs font-medium mb-1 ${dayKey(d) === todayKey ? 'text-teal-700 dark:text-teal-400' : 'text-zinc-500 dark:text-zinc-400'}`}>
+              {d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}
+            </h3>
+            <ul className="space-y-1">
+              {byDay.get(dayKey(d)).map((b) => <li key={b.id}><DayEntry book={b} onPick={onPick} /></li>)}
+            </ul>
+          </li>
+        ))}
+        {inMonth === 0 && <li className="text-sm text-zinc-500 dark:text-zinc-400">{t('No books this month.')}</li>}
+      </ol>
+    </section>
+  );
+}
+
+// One book on a calendar day: teal when every wanted format is in, grey
+// while some are still wanted.
+function DayEntry({ book, onPick }) {
+  const wanted = FORMATS.filter((f) => book[`want_${f}`]);
+  const done = wanted.length > 0 && wanted.every((f) => book[`has_${f}`]);
+  return (
+    <button
+      type="button"
+      onClick={() => onPick(book)}
+      title={`${book.title}${book.author ? ` · ${book.author}` : ''}`}
+      className={`w-full text-left rounded-sm px-1.5 py-1 text-xs border-l-4 ${done
+        ? 'border-teal-600 bg-teal-50 text-teal-900 hover:bg-teal-100 dark:border-teal-400 dark:bg-teal-950/60 dark:text-teal-100'
+        : 'border-zinc-400 bg-zinc-100 text-zinc-800 hover:bg-zinc-200 dark:border-zinc-500 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700'}`}
+    >
+      <span className="block truncate font-medium">{book.title}</span>
+      <span className="block truncate text-zinc-500 dark:text-zinc-400">
+        {book.author}{wanted.length ? ` · ${wanted.map((f) => FORMAT_LABELS[f]).join(', ')}` : ''}
+      </span>
+    </button>
+  );
+}
+
 function SubscribeIcs({ monitoredOnly }) {
   // The ICS endpoint is unauthenticated by design (single-operator
   // self-hosted), so we surface the absolute URL using the live origin
   // — that's what subscriber apps need to refresh on a schedule. The
   // monitoredOnly toggle is reflected in the URL so the operator's
   // current Calendar filter matches what their calendar app fetches.
-  const [copied, setCopied] = useState(false);
   const url = (() => {
-    const base = `${window.location.origin}/api/calendar/feed.ics`;
+    const base = `${window.location.origin}${withBase('/api/calendar/feed.ics')}`;
     return monitoredOnly ? base : `${base}?monitored_only=false`;
   })();
   async function copy() {
     try {
-      await navigator.clipboard?.writeText(url);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
+      if (!navigator.clipboard) throw new Error('no clipboard');
+      await navigator.clipboard.writeText(url);
+      toast(t('Subscribe address copied. Paste it into your calendar app.'));
     } catch {
-      /* swallow — operator can still select-and-copy from the link */
+      // No clipboard (plain http, old browser): the link still works.
+      toast.info(t('Couldn’t copy here. Right-click Download .ics and copy the link instead.'));
     }
   }
   return (
@@ -271,21 +469,17 @@ function SubscribeIcs({ monitoredOnly }) {
         href={url}
         download="bindarr-calendar.ics"
         className="text-teal-700 hover:underline dark:text-teal-400"
-        title="Download a one-shot snapshot of the feed"
+        title={t('Download a one-shot snapshot of the feed')}
       >
-        Download .ics
+        {t('Download .ics')}
       </a>
-      <span className="text-zinc-400 dark:text-zinc-500">·</span>
+      <span className="text-zinc-500 dark:text-zinc-400">·</span>
       <button
         onClick={copy}
-        className={
-          copied
-            ? 'text-teal-700 dark:text-teal-400'
-            : 'text-zinc-500 hover:text-teal-700 dark:text-zinc-400 dark:hover:text-teal-300'
-        }
-        title="Subscribe in your calendar app — pasting this URL keeps the calendar updated as books move"
+        className="text-zinc-500 hover:text-teal-700 dark:text-zinc-400 dark:hover:text-teal-300"
+        title={t('Subscribe in your calendar app: pasting this address keeps the calendar up to date as books move')}
       >
-        {copied ? '✓ Subscribe URL copied' : 'Copy subscribe URL'}
+        {t('Copy subscribe address')}
       </button>
     </div>
   );
@@ -327,10 +521,10 @@ function CalendarCard({ book, onClick }) {
       className="rounded-lg overflow-hidden bg-white border border-zinc-200 group cursor-pointer dark:bg-zinc-900 dark:border-zinc-800 hover:border-teal-500 dark:hover:border-teal-400 transition"
     >
       {book.cover_url ? (
-        <img src={book.cover_url} alt="" className="w-full aspect-[2/3] object-cover" />
+        <img src={withBase(book.cover_url)} alt="" className="w-full aspect-[2/3] object-cover" />
       ) : (
-        <div className="w-full aspect-[2/3] bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center text-zinc-400 dark:text-zinc-500 text-xs">
-          No cover
+        <div className="w-full aspect-[2/3] bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center text-zinc-600 dark:text-zinc-400 text-xs">
+          {t('No cover')}
         </div>
       )}
       <div className="p-2">
@@ -363,8 +557,8 @@ function CalendarCard({ book, onClick }) {
           </div>
         ) : (
           <div className="mt-1.5">
-            <span className="text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded-sm bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
-              {book.status}
+            <span className="text-xs uppercase tracking-wide px-1.5 py-0.5 rounded-sm bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+              {STATUS_LABELS[book.status] || book.status}
             </span>
           </div>
         )}
@@ -382,10 +576,10 @@ function FormatChip({ format, have }) {
     : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300';
   return (
     <span
-      className={`text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded-sm ${cls}`}
-      title={have ? `${FORMAT_LABELS[format]} acquired` : `${FORMAT_LABELS[format]} wanted`}
+      className={`text-xs uppercase tracking-wide px-1.5 py-0.5 rounded-sm ${cls}`}
+      title={have ? t('{format} acquired', { format: FORMAT_LABELS[format] }) : t('{format} wanted', { format: FORMAT_LABELS[format] })}
     >
-      {have ? '✓' : '·'} {FORMAT_LABELS[format]}
+      {have ? <Check size={12} className="inline-block shrink-0 align-[-2px]" aria-hidden="true" /> : '·'} {FORMAT_LABELS[format]}
     </span>
   );
 }

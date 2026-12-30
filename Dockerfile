@@ -22,7 +22,13 @@ COPY backend/bindarr ./bindarr
 # site-packages/bindarr/static at runtime).
 COPY --from=frontend /app/backend/bindarr/static ./bindarr/static
 
-RUN pip install .
+# Then pip goes, with the copy Python keeps for ensurepip: pip carries its
+# own setuptools, which image scanners report, and nothing at run time uses
+# either (hatchling builds the package).
+RUN pip install . \
+ && python -m pip uninstall --yes pip \
+ && rm -rf /usr/local/lib/python3*/ensurepip/_bundled \
+ && ! python -c "import pip" 2>/dev/null
 # The license and the third-party notices travel with the image.
 COPY LICENSE THIRD_PARTY.md /app/
 

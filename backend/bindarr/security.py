@@ -55,6 +55,7 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from . import runtime_config
+from .words import tr
 
 # ---- runtime_config keys ----------------------------------------------
 
@@ -78,6 +79,8 @@ _ALWAYS_OPEN_PREFIXES = (
     # Creates the first account; refuses once one exists.
     "/api/auth/setup",
 )
+# Exact paths open without sign-in: /api/health says only ok/fail and the version.
+_ALWAYS_OPEN_EXACT = frozenset({"/api/health"})
 _DEV_ORIGINS = (
     "http://localhost:5173",
     "http://127.0.0.1:5173",
@@ -125,13 +128,32 @@ def get_auth_method() -> str:
 
 
 def credentials_configured() -> bool:
+    """An admin account exists (users table, DESIGN-RULES A8)."""
     try:
-        return bool(
-            runtime_config.get(AUTH_USERNAME_RC_KEY)
-            and runtime_config.get(AUTH_PASSWORD_HASH_RC_KEY)
-        )
+        from . import db
+        from .users import any_admin
+
+        with db.SessionLocal() as session:
+            return any_admin(session)
     except Exception:
         return False
+
+
+def session_who(cookie: str):
+    """The signed-in person a session cookie names (users.Who), or None when
+    the cookie is bad, expired, or ended by a password reset or role change."""
+    if not cookie:
+        return None
+    secret = get_session_secret()
+    subj = verify_session_token(cookie, secret) if secret else None
+    if not subj:
+        return None
+    from . import db
+    from .users import Who, from_subject
+
+    with db.SessionLocal() as session:
+        u = from_subject(session, subj)
+        return Who(u.id, u.username, u.role) if u else None
 
 
 def setup_required() -> bool:
@@ -297,9 +319,7 @@ def websocket_auth_ok(websocket) -> bool:
         return not api_key
 
     if method == "forms":
-        cookie = websocket.cookies.get(SESSION_COOKIE) or ""
-        secret = get_session_secret()
-        return bool(cookie and secret and verify_session_token(cookie, secret))
+        return session_who(websocket.cookies.get(SESSION_COOKIE) or "") is not None
 
     # Unknown method — fail closed.
     return False
@@ -314,9 +334,51 @@ def _is_docs_path(path: str) -> bool:
     return any(path == p or path.startswith(p + "/") for p in _DOCS_PATHS)
 
 
+def route_path(scope) -> str:
+    """The path the router matches (Starlette's get_route_path): the
+    request's path with root_path taken off. With a URL base set,
+    UrlBaseMiddleware strips the base once and puts it in root_path, and the
+    router strips root_path again; every check here must read this same
+    path, or /base/base/api/... would reach /api/... unchecked."""
+    path = scope["path"]
+    root = scope.get("root_path", "") or ""
+    if not root or not path.startswith(root):
+        return path
+    if path == root:
+        return ""
+    if path[len(root)] == "/":
+        return path[len(root):]
+    return path
+
+
+def _open_path(path: str) -> bool:
+    """Open without sign-in: an exact path, or at or below a prefix (at a
+    "/" boundary, so a later /api/auth/setup-x isn't open by accident)."""
+    if path in _ALWAYS_OPEN_EXACT:
+        return True
+    return any(path == p or path.startswith(p.rstrip("/") + "/") for p in _ALWAYS_OPEN_PREFIXES)
+
+
+def _cross_site_write(request: Request) -> bool:
+    """A signed-in change a browser says came from somewhere else: CSRF.
+
+    Browsers mark every request with Sec-Fetch-Site. A change (not GET or
+    HEAD) from another origin, including another app on the same NAS
+    ("same-site"), must carry X-Requested-With, which Bindarr's pages always
+    send and another site can't add without a CORS preflight Bindarr never
+    allows. Clients that aren't browsers send no Sec-Fetch-Site and use the
+    API key anyway."""
+    if request.method in ("GET", "HEAD", "OPTIONS"):
+        return False
+    site = (request.headers.get("sec-fetch-site") or "").lower()
+    if site in ("", "same-origin", "none"):
+        return False
+    return not request.headers.get("x-requested-with")
+
+
 class ApiKeyMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
-        path = request.url.path
+        path = route_path(request.scope)
         if _is_docs_path(path):
             if get_auth_method() != "forms":
                 return await call_next(request)
@@ -324,7 +386,7 @@ class ApiKeyMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
         if request.method == "OPTIONS":
             return await call_next(request)
-        if any(path.startswith(p) for p in _ALWAYS_OPEN_PREFIXES):
+        if _open_path(path):
             return await call_next(request)
         if _is_dev_origin(request):
             return await call_next(request)
@@ -346,7 +408,7 @@ class ApiKeyMiddleware(BaseHTTPMiddleware):
             if not api_key:
                 return await call_next(request)
             return JSONResponse(
-                {"detail": "Invalid or missing API key"},
+                {"detail": tr("Invalid or missing API key")},
                 status_code=401,
             )
 
@@ -354,29 +416,84 @@ class ApiKeyMiddleware(BaseHTTPMiddleware):
             if not credentials_configured():
                 return JSONResponse(
                     {
-                        "detail": "Create the admin account first",
+                        "detail": tr("Create the admin account first"),
                         "auth_method": "forms",
                         "setup_required": True,
                     },
                     status_code=401,
                 )
-            cookie = request.cookies.get(SESSION_COOKIE) or ""
-            secret = get_session_secret()
-            if cookie and secret and verify_session_token(cookie, secret):
-                return await call_next(request)
-            return JSONResponse(
-                {"detail": "Authentication required", "auth_method": "forms"},
-                status_code=401,
-            )
+            who = session_who(request.cookies.get(SESSION_COOKIE) or "")
+            if who is None:
+                return JSONResponse(
+                    {"detail": tr("Authentication required"), "auth_method": "forms"},
+                    status_code=401,
+                )
+            if _cross_site_write(request):
+                return JSONResponse(
+                    {"detail": tr("That change came from another site, so Bindarr refused it.")},
+                    status_code=403,
+                )
+            from .users import allowed
+
+            if not allowed(who.role, request.method, path):
+                return JSONResponse(
+                    {"detail": tr("Only admins can do that."), "role": who.role},
+                    status_code=403,
+                )
+            request.state.who = who
+            return await call_next(request)
 
         # Unknown method — fail closed.
         return JSONResponse(
-            {"detail": f"Unknown auth method: {method}"},
+            {"detail": tr("Unknown auth method: {method}", method=method)},
             status_code=500,
         )
 
 
 # ---- security headers ---------------------------------------------------
+
+
+# FastAPI's API pages (/docs, /redoc) load Swagger from a CDN with inline
+# scripts; they keep only frame-ancestors. Everything else may run
+# Bindarr's own scripts only (no inline script, no eval).
+_API_PAGES = ("/docs", "/redoc")
+
+
+def csp(request: Request, ancestors: str) -> str:
+    path = route_path(request.scope)
+    if any(path == p or path.startswith(p + "/") for p in _API_PAGES):
+        return f"frame-ancestors {ancestors}"
+    host = request.headers.get("host", "")
+    # 'self' covers the live-updates WebSocket in current browsers; the
+    # host is named as well for older Safari.
+    sockets = f" ws://{host} wss://{host}" if host and all(c not in host for c in " ;,'\"") else ""
+    return "; ".join([
+        "default-src 'self'",
+        "script-src 'self'",
+        # Styles: Bindarr's own file. React's style={} goes through the DOM,
+        # which CSP allows; there is no <style> block or style="" in the pages.
+        "style-src 'self'",
+        # Covers come from the metadata providers' own servers.
+        "img-src 'self' data: blob: https: http:",
+        "font-src 'self' data:",
+        "connect-src 'self'" + sockets,
+        "media-src 'self'",
+        "object-src 'none'",
+        "base-uri 'self'",
+        "form-action 'self'",
+        "manifest-src 'self'",
+        f"frame-ancestors {ancestors}",
+    ])
+
+
+# Nothing in Bindarr uses the camera, microphone, location, payments or the
+# like, so no page (or anything framed in one) may ask for them.
+PERMISSIONS = ", ".join([
+    "accelerometer=()", "autoplay=()", "bluetooth=()", "camera=()", "display-capture=()",
+    "encrypted-media=()", "geolocation=()", "gyroscope=()", "hid=()", "magnetometer=()",
+    "microphone=()", "midi=()", "payment=()", "publickey-credentials-get=()", "serial=()",
+    "usb=()", "xr-spatial-tracking=()", "clipboard-write=(self)", "fullscreen=(self)",
+])
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
@@ -393,7 +510,25 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         h = response.headers
         h.setdefault("X-Content-Type-Options", "nosniff")
         h.setdefault("Referrer-Policy", "same-origin")
-        h.setdefault("Content-Security-Policy", f"frame-ancestors {ancestors}")
+        h.setdefault("Content-Security-Policy", csp(request, ancestors))
+        h.setdefault("Permissions-Policy", PERMISSIONS)
+        # Kept apart from other sites' windows (Spectre). Covers come from
+        # the metadata providers' servers, which send no CORP header, so
+        # embedding is "credentialless" (no cookies sent), not "require-corp".
+        h.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+        h.setdefault("Cross-Origin-Embedder-Policy", "credentialless")
+        # Pictures may be shown by other apps' pages; everything else only here.
+        kind = h.get("content-type", "")
+        h.setdefault("Cross-Origin-Resource-Policy", "cross-origin" if kind.startswith("image/") else "same-origin")
         if ancestors == "'self'":
             h.setdefault("X-Frame-Options", "SAMEORIGIN")
         return response
+
+
+def who(request: Request):
+    """Who is making this request (users.Who). The middleware sets it for a
+    signed-in person; the API key, sign-in off and the dev origin count as
+    an admin (users.SYSTEM)."""
+    from .users import SYSTEM
+
+    return getattr(request.state, "who", None) or SYSTEM

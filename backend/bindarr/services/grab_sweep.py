@@ -20,6 +20,8 @@ import asyncio
 import logging
 import re
 
+from sqlalchemy.orm import selectinload
+
 from .. import db, runtime_config
 from ..download import DownloadClient, DownloadClientUnavailable, get_active_client
 from ..indexers import (
@@ -30,7 +32,7 @@ from ..indexers import (
 )
 from ..models import Book, BookStatus, Edition, Grab, GrabStatus, MediaFormat
 from . import book_status, intervals, loop_status, notifications
-from . import blocklist, search_backoff, seeding
+from . import blocklist, indexer_status, magazines, manga, search_backoff, seeding
 from .import_pipeline import extract_info_hash, opf_for_edition
 from .matching import release_matches
 from .quality import QualityProfile, get_profile, get_profile_for
@@ -97,6 +99,8 @@ def _format_kind_for(fmt: MediaFormat) -> str:
         return "comic"
     if fmt == MediaFormat.MAGAZINE:
         return "magazine"
+    if fmt == MediaFormat.MANGA:
+        return "manga"
     return "ebook"
 
 
@@ -112,7 +116,7 @@ def _is_eligible(r: Release, profile: QualityProfile, min_seeders: int) -> bool:
     return True
 
 
-def _score(r: Release, profile: QualityProfile, prefer=None) -> tuple:
+def _score(r: Release, profile: QualityProfile, prefer=None, rank=None) -> tuple:
     # `prefer(release) -> bool` puts preferred releases
     # (private trackers, when "prefer private" is on) ahead of every
     # other consideration, like Sonarr/Radarr's indexer priority.
@@ -127,7 +131,10 @@ def _score(r: Release, profile: QualityProfile, prefer=None) -> tuple:
     # Prefer torrent over usenet when both are offered (the grab sweep already
     # keeps only the active download client's protocol).
     protocol_score = 1 if r.protocol == "torrent" else 0
-    return (preferred, prefer_score + fmt_score, protocol_score, seeders)
+    # `rank(release) -> int` (manga: how many wanted volumes a pack covers)
+    # comes right after the private-tracker preference.
+    ranked = rank(r) if rank is not None else 0
+    return (preferred, ranked, prefer_score + fmt_score, protocol_score, seeders)
 
 
 def pick_release(
@@ -137,6 +144,7 @@ def pick_release(
     min_seeders: int | None = None,
     min_format: str | None = None,
     prefer=None,
+    rank=None,
 ) -> Release | None:
     """Choose the best release, or None if nothing's acceptable.
 
@@ -154,7 +162,7 @@ def pick_release(
         ]
     if not eligible:
         return None
-    return max(eligible, key=lambda r: _score(r, p, prefer))
+    return max(eligible, key=lambda r: _score(r, p, prefer, rank))
 
 
 def _eligible_targets(limit: int) -> list[tuple[int, MediaFormat, str | None]]:
@@ -173,6 +181,7 @@ def _eligible_targets(limit: int) -> list[tuple[int, MediaFormat, str | None]]:
             session.query(Book)
             .filter(
                 Book.monitored.is_(True),
+                Book.search_hold.is_(None),  # moved over, waiting for the person's go-ahead
                 Book.status.in_([
                     BookStatus.WANTED,
                     BookStatus.DOWNLOADING,
@@ -180,11 +189,12 @@ def _eligible_targets(limit: int) -> list[tuple[int, MediaFormat, str | None]]:
                 ]),
             )
             .order_by(Book.created_at.asc())
+            .options(selectinload(Book.editions), selectinload(Book.author), selectinload(Book.series))
             .all()
         )
-        if adopt_from_library(session, candidate_books):
-            session.commit()
-        all_targets = _collect_targets(session, candidate_books)
+        with runtime_config.cached():
+            adopt_from_library(session, candidate_books)
+            all_targets = _collect_targets(session, candidate_books)
         return search_backoff.pick_due(session, all_targets, limit)
 
 
@@ -195,24 +205,64 @@ def adopt_from_library(session, books) -> int:
     how many editions were adopted."""
     from ..organize import library_scan
 
+    from . import library_folders
+
     look = library_scan.LibraryLook()
+    active = book_status.active_grab_keys(session)
+    # Held for the whole check: the session only remembers rows something
+    # still points at, and each book asks for its library folder.
+    folders = library_folders.all_folders(session)  # noqa: F841
     adopted = 0
     for book in books:
         for fmt, want in (
             (MediaFormat.EBOOK, book.want_ebook),
             (MediaFormat.AUDIOBOOK, book.want_audiobook),
         ):
-            if not want or book_status.has_active_grab_for_format(session, book.id, fmt):
+            if not want or (book.id, fmt) in active:
                 continue
             try:
                 edition = library_scan.adopt(session, book, fmt, look)
                 if edition is not None:
                     book_status.recompute(session, book)
+                    # Saved now: a long check must not hold the database's
+                    # write lock (imports, sign-ins, discovery wait on it).
+                    session.commit()
                     opf_for_edition(edition)
                     adopted += 1
             except Exception:
+                session.rollback()
                 log.exception("library check failed for book %d", book.id)
     return adopted
+
+
+def search_query(book: Book, fmt: MediaFormat) -> str:
+    """What to search the indexers for: "<author> <title>" for a book; the
+    series' name for a manga volume or a magazine issue (release names put
+    the volume or date their own way, so the results are matched by name)."""
+    if fmt == MediaFormat.MANGA and book.series is not None:
+        return book.series.name
+    if fmt == MediaFormat.MAGAZINE and magazines.is_magazine(book.series):
+        return book.series.name
+    author_name = book.author.name if book.author else ""
+    return f"{author_name} {book.title}".strip()
+
+
+class _OneSearchEach:
+    """One sweep asks the indexers once per query: the volumes of one manga
+    (or issues of one magazine) all search for the series' name."""
+
+    def __init__(self, indexer):
+        self._indexer = indexer
+        self._seen: dict[tuple, list] = {}
+
+    async def search(self, query: str, categories=None):
+        key = (query, tuple(categories or ()))
+        if key not in self._seen:
+            self._seen[key] = await self._indexer.search(query, categories=categories)
+        return list(self._seen[key])
+
+    def __getattr__(self, name):
+        return getattr(self._indexer, name)
 
 
 def releases_for_book(session, book: Book, fmt: MediaFormat, releases: list) -> list:
@@ -222,6 +272,10 @@ def releases_for_book(session, book: Book, fmt: MediaFormat, releases: list) -> 
     author = book.author.name if book.author else None
     if fmt in (MediaFormat.EBOOK, MediaFormat.AUDIOBOOK):
         releases = [r for r in releases if release_matches(r.title, book.title, author)]
+    elif fmt == MediaFormat.MANGA:
+        releases = manga.filter_releases(session, book, releases)
+    elif fmt == MediaFormat.MAGAZINE and magazines.is_magazine(book.series):
+        releases = magazines.filter_releases(book, releases)
     if not releases:
         return releases
     titles = {r.title for r in releases if r.title}
@@ -249,26 +303,22 @@ def _collect_targets(session, candidate_books) -> list[tuple[int, MediaFormat, s
     """Every (book, format) the sweep could search, oldest book first (the original
     loop of _eligible_targets, without the early stop at `limit`)."""
     targets: list[tuple[int, MediaFormat, str | None]] = []
+    active = book_status.active_grab_keys(session)
     for book in candidate_books:
         for fmt, want in (
             (MediaFormat.EBOOK, book.want_ebook),
             (MediaFormat.AUDIOBOOK, book.want_audiobook),
             (MediaFormat.COMIC, book.want_comic),
             (MediaFormat.MAGAZINE, book.want_magazine),
+            (MediaFormat.MANGA, book.want_manga),
         ):
             if not want:
                 continue
-            if book_status.has_active_grab_for_format(session, book.id, fmt):
+            if (book.id, fmt) in active:
                 continue
-            existing = (
-                session.query(Edition)
-                .filter(
-                    Edition.book_id == book.id,
-                    Edition.format == fmt,
-                    Edition.file_path.isnot(None),
-                )
-                .first()
-            )
+            if fmt == MediaFormat.MANGA and manga.covered_by_active_grab(session, book):
+                continue
+            existing = next((e for e in book.editions if e.format == fmt and e.file_path), None)
             if existing is None:
                 targets.append((book.id, fmt, None))
             else:
@@ -293,7 +343,7 @@ def _retire_old_failed_grabs() -> int:
     0 disables (manual retry only)."""
     raw = runtime_config.get("auto_retry_after_hours")
     # Default 0 (disabled) so existing operators see no behavior
-    # change until they opt in via Settings → Schedules.
+    # change until they opt in via System → Tasks.
     try:
         hours = int(raw) if raw is not None else 0
     except (TypeError, ValueError):
@@ -323,13 +373,29 @@ def _retire_old_failed_grabs() -> int:
         return len(rows)
 
 
+SCHEMA_AHEAD_SKIP = ("The database was used by a newer Bindarr, so this one runs no automatic "
+                     "searches. Update Bindarr, or restore the backup made before that upgrade "
+                     "(System > Backup, \"before-upgrade\"). A search you start still runs.")
+
+
+def timers_paused() -> str | None:
+    """Why the timed sweeps (grab, discovery) don't run, or None. A newer
+    database may carry rules this build doesn't know (books waiting after a
+    move-over), so nothing starts by itself; searches a person starts run."""
+    from .. import db as _db
+
+    return SCHEMA_AHEAD_SKIP if _db.SCHEMA_AHEAD else None
+
+
 async def grab_sweep_once(max_per_sweep: int | None = None) -> dict:
     if max_per_sweep is None:
         max_per_sweep = _max_per_sweep()
     # Retire stale failed grabs first so this sweep can re-pick them.
-    _migrate_blocklist_once()  # before failed rows can be retired
-    retired = _retire_old_failed_grabs()
-    targets = _eligible_targets(max_per_sweep)
+    # Database work over every book: on a worker thread, so a large library
+    # (50,000 books took over a minute) never stops Bindarr answering pages.
+    await asyncio.to_thread(_migrate_blocklist_once)  # before failed rows can be retired
+    retired = await asyncio.to_thread(_retire_old_failed_grabs)
+    targets = await asyncio.to_thread(_eligible_targets, max_per_sweep)
     result = await _run_targets(targets)
     if retired:
         result = {**result, "retried": retired}
@@ -352,14 +418,26 @@ def _migrate_blocklist_once() -> None:
         log.exception("blocklist: one-off carry-over failed")
 
 
-async def grab_for_books(book_ids: list[int]) -> dict:
+async def grab_for_books(book_ids: list[int], *, respect_hold: bool = True) -> dict:
     """Bulk per-book grab: same picker as the sweep, restricted to a set of
     books the user explicitly selected on the Wanted page. Builds (book,
     format) targets for every wanted format on each selected monitored book
     that isn't already in flight or satisfied above cutoff.
+
+    Books waiting after a move-over (search_hold) are left out of a search
+    of many books (Search all, a selection, a series); respect_hold=False is
+    for a search the person starts on one book.
     """
+    held = 0
+    if respect_hold and book_ids:
+        with db.SessionLocal() as session:
+            waiting = {i for (i,) in session.query(Book.id).filter(
+                Book.id.in_(book_ids), Book.search_hold.isnot(None))}
+        held = len(waiting)
+        book_ids = [i for i in book_ids if i not in waiting]
     targets = _targets_for_book_ids(book_ids)
-    return await _run_targets(targets)
+    result = await _run_targets(targets)
+    return {**result, "held": held} if held else result
 
 
 def _targets_for_book_ids(book_ids: list[int]) -> list[tuple[int, MediaFormat, str | None]]:
@@ -376,10 +454,13 @@ def _targets_for_book_ids(book_ids: list[int]) -> list[tuple[int, MediaFormat, s
                 (MediaFormat.AUDIOBOOK, book.want_audiobook),
                 (MediaFormat.COMIC, book.want_comic),
                 (MediaFormat.MAGAZINE, book.want_magazine),
+                (MediaFormat.MANGA, book.want_manga),
             ):
                 if not want:
                     continue
                 if book_status.has_active_grab_for_format(session, book.id, fmt):
+                    continue
+                if fmt == MediaFormat.MANGA and manga.covered_by_active_grab(session, book):
                     continue
                 existing = (
                     session.query(Edition)
@@ -414,6 +495,7 @@ async def _run_targets(
     except DownloadClientUnavailable:
         return {"checked": len(targets), "grabbed": 0, "skipped": "download client not configured"}
 
+    indexer = _OneSearchEach(indexer)
     grabbed = 0
     for i, (book_id, fmt, existing_quality) in enumerate(targets):
         if i > 0:
@@ -450,8 +532,11 @@ async def _grab_one(
         if book_status.has_active_grab_for_format(session, book.id, fmt):
             return False
 
+        if fmt == MediaFormat.MANGA and manga.covered_by_active_grab(session, book):
+            return False
+
         author_name = book.author.name if book.author else ""
-        query = f"{author_name} {book.title}".strip()
+        query = search_query(book, fmt)
         format_kind = _format_kind_for(fmt)
         categories = categories_for(format_kind)
         # Series override > author override > global. The book → series
@@ -477,6 +562,20 @@ async def _grab_one(
         # Only results the download client can take: torrents for qBittorrent /
         # Deluge / Transmission, NZBs for SABnzbd.
         releases = [r for r in releases if r.protocol == client.protocol]
+        # Leave alone any indexer that is paused after refusing grabs (429 or
+        # 5xx); asking it again only earns another refusal.
+        paused_now = indexer_status.paused(session)
+        if paused_now and releases:
+            before = len(releases)
+            releases = [r for r in releases if r.indexer not in paused_now]
+            if not releases:
+                log.info(
+                    "grab sweep: all %d releases for %s are on paused indexers (%s)",
+                    before, query, ", ".join(sorted(paused_now)),
+                )
+                search_backoff.record(session, book.id, fmt, None)
+                session.commit()
+                return False
         found = len(releases)
         releases = releases_for_book(session, book, fmt, releases)
         if len(releases) < found:
@@ -497,6 +596,7 @@ async def _grab_one(
             format_kind=format_kind,
             min_format=existing_quality,
             prefer=prefer,
+            rank=manga.coverage_rank(session, book) if fmt == MediaFormat.MANGA else None,
         )
         if release is None:
             log.info(
@@ -517,22 +617,40 @@ async def _grab_one(
             resolved_hash = await client.add(url, category="bindarr")
         except Exception as e:
             log.warning("grab sweep: %s add failed for %s [%s]: %s", client.name, query, format_kind, e)
-            # A daily grab limit is not the release's fault.
-            limit_hit = blocklist.is_limit_error(str(e))
-            notifications.emit(
-                "grab_failed",
-                book_title=book.title,
-                book_author=author_name or None,
-                cover_url=book.cover_url,
-                format=format_kind,
-                release_title=release.title,
-                reason=f"{client.label} rejected the release: {e}",
-            )
-            # --- Remember the
-            # failure (shown in History). The release goes on the
-            # blocklist so later sweeps skip it, except after a daily grab limit,
-            # which only sets it aside for blocklist.LIMIT_HOURS.
             error = str(e)[:1990]
+            # An indexer that refuses (429 or 5xx) is paused as a whole and the
+            # release is only set aside: the fault is the indexer's. One
+            # "indexer paused" alert replaces a grab_failed for every release.
+            refused = indexer_status.is_refusal(error)
+            if refused:
+                status = indexer_status.record_failure(session, release.indexer, error)
+                if status is not None:
+                    log.warning(
+                        "grab sweep: indexer %s paused until %s UTC after %d refusal(s)",
+                        status.name, status.paused_until, status.failures,
+                    )
+                    notifications.emit(
+                        "indexer_paused",
+                        indexer=status.name,
+                        paused_until=indexer_status.iso(status.paused_until),
+                        failures=status.failures,
+                        reason=error[:300],
+                        book_title=book.title,
+                        release_title=release.title,
+                    )
+            else:
+                notifications.emit(
+                    "grab_failed",
+                    book_title=book.title,
+                    book_author=author_name or None,
+                    cover_url=book.cover_url,
+                    format=format_kind,
+                    release_title=release.title,
+                    reason=f"{client.label} rejected the release: {e}",
+                )
+            # --- Remember the failure (shown in History). The release goes on
+            # the blocklist so later sweeps skip it, except after an indexer's
+            # refusal, which only sets it aside for blocklist.LIMIT_HOURS.
             session.add(
                 Grab(
                     book_id=book.id,
@@ -542,10 +660,10 @@ async def _grab_one(
                     download_client=client.name,
                     format=fmt,
                     status=GrabStatus.FAILED,
-                    error=(blocklist.LIMIT_TAG + error) if limit_hit else error,
+                    error=(blocklist.LIMIT_TAG + error) if refused else error,
                 )
             )
-            if not limit_hit:
+            if not refused:
                 blocklist.add(session, book.id, fmt, release.title, release.indexer, error)
             search_backoff.record(session, book.id, fmt, None)
             book_status.recompute(session, book)
@@ -575,6 +693,7 @@ async def _grab_one(
                 private=private,
             )
         )
+        indexer_status.record_success(session, release.indexer)
         search_backoff.record(session, book.id, fmt, True)
         book_status.recompute(session, book)
         session.commit()
@@ -590,7 +709,7 @@ async def grab_sweep_loop() -> None:
                 await asyncio.sleep(intervals.get_interval("grab"))
                 continue
             try:
-                result = await grab_sweep_once()
+                result = {"skipped": why} if (why := timers_paused()) else await grab_sweep_once()
             except Exception as e:
                 log.exception("grab sweep iteration crashed")
                 result = {"error": f"crash: {e}"}

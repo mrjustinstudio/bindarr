@@ -8,8 +8,10 @@ from sqlalchemy.orm import Session, joinedload
 from ..db import get_session
 from ..download import DownloadClientUnavailable, get_active_client
 from ..models import Book, BookStatus, Grab, GrabStatus
+from ..services import path_mappings
 from ..services.import_pipeline import import_grab
 from ..services.queue_watcher import MANAGED_CATEGORY, poll_once
+from ..words import tr
 
 router = APIRouter()
 
@@ -105,7 +107,7 @@ async def list_active(session: Session = Depends(get_session)) -> list[ActiveGra
     by_hash: dict[str, object] = {}
     try:
         client = get_active_client()
-        for t in await client.list(category=MANAGED_CATEGORY):
+        for t in path_mappings.localize_jobs(await client.list(category=MANAGED_CATEGORY)):
             by_hash[t.client_id] = t
     except DownloadClientUnavailable:
         pass
@@ -228,7 +230,7 @@ async def bulk_retry(
         }
 
     try:
-        torrents = await client.list(category=MANAGED_CATEGORY)
+        torrents = path_mappings.localize_jobs(await client.list(category=MANAGED_CATEGORY))
     except Exception as e:
         return {
             "retried": 0,
@@ -280,7 +282,9 @@ async def retry_grab(
     if grab.status != GrabStatus.FAILED:
         raise HTTPException(
             status_code=400,
-            detail=f"grab is in {grab.status} state; only failed grabs can retry",
+            detail=tr(
+                "grab is in {status} state; only failed grabs can retry", status=grab.status
+            ),
         )
     if not grab.info_hash:
         raise HTTPException(
@@ -294,17 +298,18 @@ async def retry_grab(
         raise HTTPException(status_code=400, detail=str(e)) from e
 
     try:
-        torrents = await client.list(category=MANAGED_CATEGORY)
+        torrents = path_mappings.localize_jobs(await client.list(category=MANAGED_CATEGORY))
     except Exception as e:
         raise HTTPException(
-            status_code=502, detail=f"{client.label} connection failed: {e}"
+            status_code=502,
+            detail=tr("{client} connection failed: {reason}", client=client.label, reason=str(e)),
         ) from e
 
     match = next((t for t in torrents if t.client_id == grab.info_hash), None)
     if match is None or not match.content_path:
         raise HTTPException(
             status_code=404,
-            detail=f"download not found in {client.label} (was it removed?)",
+            detail=tr("download not found in {client} (was it removed?)", client=client.label),
         )
 
     grab.status = GrabStatus.GRABBED

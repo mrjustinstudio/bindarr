@@ -2,8 +2,19 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <!-- The server sets href to the URL base (Settings > General), so the
+         relative links below and the built assets resolve under it. -->
+    <base href="/" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!-- The SVG favicon switches with the browser's light/dark setting;
+         the PNGs are for browsers that don't take an SVG favicon. -->
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="favicon-light-32.png" media="(prefers-color-scheme: light)" />
+    <link rel="icon" type="image/png" sizes="32x32" href="favicon-dark-32.png" media="(prefers-color-scheme: dark)" />
+    <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#09090b" media="(prefers-color-scheme: dark)" />
     <title>Bindarr</title>
     <!--
       The backend rewrites `content` to the configured API key when
@@ -12,17 +23,9 @@
       the server trusts the dev origin only with BINDARR_DEV_MODE=1.
     -->
     <meta name="bindarr-api-key" content="" />
-    <script>
-      // Apply theme before paint so we don't flash the wrong mode.
-      (function () {
-        try {
-          const stored = localStorage.getItem('bindarr.theme');
-          const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-          const theme = stored ?? (prefersDark ? 'dark' : 'light');
-          if (theme === 'dark') document.documentElement.classList.add('dark');
-        } catch {}
-      })();
-    </script>
+    <meta name="bindarr-url-base" content="" />
+    <!-- Applies the saved theme before paint (a file: the CSP allows no inline scripts). -->
+    <script src="theme-boot.js"></script>
   </head>
   <body class="antialiased bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
     <div id="root"></div>

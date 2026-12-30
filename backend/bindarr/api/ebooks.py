@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
 from ..db import get_session
@@ -12,8 +12,23 @@ router = APIRouter()
 
 
 @router.get("", response_model=list[BookOut])
-def list_ebooks(session: Session = Depends(get_session)) -> list[BookOut]:
-    return [_library.to_out(b) for b in _library.list_books(session, "ebook")]
+def list_ebooks(
+    response: Response,
+    lq: _library.ListQuery = Depends(_library.list_query),
+    session: Session = Depends(get_session),
+) -> list[BookOut]:
+    """Books wanting this format. With `limit`, one page in the toolbar's
+    filter and sort; X-Total-Count and X-Filtered-Count say how many in all."""
+    return _library.list_response(session, "ebook", lq, response)
+
+
+@router.get("/ids", response_model=list[int])
+def list_ebooks_ids(
+    lq: _library.ListQuery = Depends(_library.list_query),
+    session: Session = Depends(get_session),
+) -> list[int]:
+    """Every id the filter keeps, for the bulk buttons (no page)."""
+    return _library.filtered_ids(session, "ebook", lq)
 
 
 @router.post("", response_model=BookOut)
@@ -31,6 +46,7 @@ def supported_formats() -> dict:
             MediaFormat.AUDIOBOOK.value,
             MediaFormat.COMIC.value,
             MediaFormat.MAGAZINE.value,
+            MediaFormat.MANGA.value,
         ],
         "planned": [],
     }

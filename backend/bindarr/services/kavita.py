@@ -5,7 +5,7 @@ Kavita's API: POST /api/Library/scan-folder with {apiKey, folderPath}. Kavita al
 accepts the key as an `x-api-key` header (newer versions); both are sent.
 
 Kavita and Bindarr see the library under different paths (Bindarr: /library/...,
-Kavita: /comics, /magazines). `kavita_path_map` holds "bindarr prefix=kavita prefix"
+Kavita: /comics, /magazines, /manga). `kavita_path_map` holds "bindarr prefix=kavita prefix"
 pairs separated by ";". Paths that map to nothing are skipped (Kavita doesn't hold
 that kind of book). Errors are logged and never stop an import.
 """
@@ -18,10 +18,11 @@ from pathlib import PurePosixPath
 import httpx
 
 from . import knobs
+from ..words import tr, tr_n
 
 log = logging.getLogger(__name__)
 
-DEFAULT_PATH_MAP = "/library/Comics=/comics;/library/Magazines=/magazines"
+DEFAULT_PATH_MAP = "/library/Comics=/comics;/library/Magazines=/magazines;/library/Manga=/manga"
 TIMEOUT_SECONDS = 5.0
 
 
@@ -100,7 +101,7 @@ async def test() -> dict:
     """Settings page "Test": checks the URL and key without scanning anything."""
     cfg = configured()
     if cfg is None:
-        return {"ok": False, "error": "Kavita URL and API key are both needed"}
+        return {"ok": False, "error": tr("Kavita URL and API key are both needed")}
     url, key = cfg
     try:
         async with httpx.AsyncClient(base_url=url, timeout=TIMEOUT_SECONDS) as c:
@@ -109,10 +110,17 @@ async def test() -> dict:
                 # Older Kavita: trade the key for a token first.
                 r2 = await c.post("/api/Plugin/authenticate", params={"apiKey": key, "pluginName": "Bindarr"})
                 if r2.status_code < 300:
-                    return {"ok": True, "detail": "Kavita accepted the API key"}
-                return {"ok": False, "error": f"Kavita refused the API key ({r2.status_code})"}
+                    return {"ok": True, "detail": tr("Kavita accepted the API key")}
+                return {
+                    "ok": False,
+                    "error": tr("Kavita refused the API key ({status})", status=r2.status_code),
+                }
             if r.status_code < 300:
-                return {"ok": True, "detail": f"Kavita answered; {len(r.json())} libraries"}
-            return {"ok": False, "error": f"Kavita answered {r.status_code}"}
+                n = len(r.json())
+                return {
+                    "ok": True,
+                    "detail": tr_n(n, "Kavita answered; {n} library", "Kavita answered; {n} libraries"),
+                }
+            return {"ok": False, "error": tr("Kavita answered {status}", status=r.status_code)}
     except Exception as e:
-        return {"ok": False, "error": f"Could not reach Kavita: {e}"}
+        return {"ok": False, "error": tr("Could not reach Kavita: {reason}", reason=str(e))}

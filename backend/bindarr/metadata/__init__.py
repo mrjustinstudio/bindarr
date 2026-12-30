@@ -22,6 +22,7 @@ its name to the appropriate chain.
 
 import logging
 
+from .anilist import AniListProvider
 from .audnexus import AudnexusProvider
 from .base import BookCandidate, MetadataProvider
 from .comicvine import ComicVineProvider, ComicVineUnavailable
@@ -35,6 +36,7 @@ PROVIDERS: dict[str, MetadataProvider] = {
     "google_books": GoogleBooksProvider(),
     "open_library": OpenLibraryProvider(),
     "audnexus": AudnexusProvider(),
+    "anilist": AniListProvider(),
 }
 
 # Hardcover sits ahead of google_books / open_library when configured —
@@ -51,6 +53,8 @@ SEARCH_CHAIN_BY_FORMAT: dict[str, list[str]] = {
     "audiobook": DEFAULT_SEARCH_CHAIN,
     "comic": ["comicvine", *DEFAULT_SEARCH_CHAIN],
     "magazine": DEFAULT_SEARCH_CHAIN,
+    # Manga: AniList (no key). Light novels are ebooks, not manga.
+    "manga": ["anilist"],
 }
 
 

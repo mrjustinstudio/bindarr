@@ -39,6 +39,7 @@ EBOOK_EXTS = {".epub", ".mobi", ".azw", ".azw3", ".kepub", ".pdf"}
 AUDIOBOOK_EXTS = {".m4b", ".m4a", ".mp3", ".flac", ".opus", ".ogg", ".aac", ".wav"}
 COMIC_EXTS = {".cbz", ".cbr", ".cb7", ".pdf"}
 MAGAZINE_EXTS = {".pdf", ".epub", ".cbz", ".cbr"}
+MANGA_EXTS = {".cbz", ".cbr", ".cb7", ".epub", ".pdf", ".zip"}
 
 class WrongBook(RuntimeError):
     """The download is not the book it was grabbed for (another title inside,
@@ -73,13 +74,19 @@ def find_magazine_file(content_path: Path) -> Path | None:
     return _find_largest(content_path, MAGAZINE_EXTS)
 
 
+def _real_file(p: Path) -> bool:
+    """A file inside a download that is itself a file, not a link: a link
+    in a download (to /etc/shadow, to another book) is never imported."""
+    return p.is_file() and not p.is_symlink()
+
+
 def has_audiobook_content(content_path: Path) -> bool:
     """Whether the content path looks like an audiobook (any audio file)."""
     if not content_path.exists():
         return False
     if content_path.is_file():
         return content_path.suffix.lower() in AUDIOBOOK_EXTS
-    return any(p.is_file() and p.suffix.lower() in AUDIOBOOK_EXTS for p in content_path.rglob("*"))
+    return any(_real_file(p) and p.suffix.lower() in AUDIOBOOK_EXTS for p in content_path.rglob("*"))
 
 
 def _find_largest(content_path: Path, allowed: set[str]) -> Path | None:
@@ -88,11 +95,18 @@ def _find_largest(content_path: Path, allowed: set[str]) -> Path | None:
     if content_path.is_file():
         return content_path if content_path.suffix.lower() in allowed else None
     candidates = [
-        p for p in content_path.rglob("*") if p.is_file() and p.suffix.lower() in allowed
+        p for p in content_path.rglob("*") if _real_file(p) and p.suffix.lower() in allowed
     ]
     if not candidates:
         return None
     return max(candidates, key=lambda p: p.stat().st_size)
+
+
+def _clear(destination: Path) -> None:
+    """Move a file out of the way of its replacement. A file in a read-only
+    library folder is never overwritten: the import stops instead."""
+    if recycle.remove(destination, "Replaced by a better copy (upgrade)") == "kept":
+        raise RuntimeError(f"{destination.name} is in a read-only library folder; it was left as it is.")
 
 
 def _hardlink_or_copy_file(source: Path, destination: Path) -> None:
@@ -100,7 +114,7 @@ def _hardlink_or_copy_file(source: Path, destination: Path) -> None:
     if destination.exists() and destination.stat().st_size == source.stat().st_size:
         return
     if destination.exists():
-        recycle.remove(destination, "Replaced by a better copy (upgrade)")
+        _clear(destination)
     try:
         os.link(source, destination)
     except OSError:
@@ -140,8 +154,8 @@ def _copy_tree(source: Path, destination: Path) -> None:
         for name in files:
             src_file = Path(src_root) / name
             dst_file = dst_root / name
-            if dst_file.exists():
-                continue
+            if dst_file.exists() or src_file.is_symlink():
+                continue  # a link in a download is never followed
             try:
                 os.link(src_file, dst_file)
             except OSError:
@@ -178,7 +192,7 @@ def _replace_file(old_path: Path | None, source: Path, destination: Path) -> Non
     """
     # Replaced files go to the recycle bin when one is set.
     if old_path is not None and old_path == destination and destination.exists():
-        recycle.remove(destination, "Replaced by a better copy (upgrade)")
+        _clear(destination)
     _hardlink_or_copy_file(source, destination)
     if old_path is not None and old_path != destination and old_path.exists():
         try:
@@ -224,7 +238,7 @@ def _single_file_target(source: Path, folder: Path) -> Path:
 def _replace_tree(old_path: Path | None, source: Path, destination: Path) -> None:
     """Folder-shaped variant of `_replace_file` for audiobooks."""
     if old_path is not None and old_path == destination and destination.exists():
-        recycle.remove(destination, "Replaced by a better copy (upgrade)")
+        _clear(destination)
     if source.is_file():
         _copy_tree(source, _single_file_target(source, destination))
     else:
@@ -280,7 +294,19 @@ def repair_single_file_audiobooks(session: Session) -> int:
 
 
 def import_grab(session: Session, grab: Grab, content_path: Path) -> bool:
-    """Run the import for a finished grab. Returns True on success."""
+    """Run the import for a finished grab. Returns True on success.
+
+    When the library folder the file should go to is offline (another NAS
+    switched off), the grab stays waiting with a plain note and the watcher
+    tries again on its next run: nothing is written anywhere else."""
+    from . import library_folders
+
+    target = library_folders.target_for(session, grab.book, grab.format)
+    if not library_folders.online(target, session):
+        grab.error = f"Waiting: the library folder “{target.name}” is offline. Bindarr will try again."
+        session.commit()
+        log.info("import of grab %d waits: folder %s is offline", grab.id, target.name)
+        return False
     grab.status = GrabStatus.IMPORTING
     session.commit()
 
@@ -291,6 +317,8 @@ def import_grab(session: Session, grab: Grab, content_path: Path) -> bool:
             edition = _import_comic(session, grab, content_path)
         elif grab.format == MediaFormat.MAGAZINE:
             edition = _import_magazine(session, grab, content_path)
+        elif grab.format == MediaFormat.MANGA:
+            edition = _import_manga(session, grab, content_path)
         else:
             edition = _import_ebook(session, grab, content_path)
 
@@ -371,16 +399,98 @@ def _import_magazine(session: Session, grab: Grab, content_path: Path) -> Editio
     return _import_single_file(session, grab, MediaFormat.MAGAZINE, source)
 
 
+def _manga_files(content_path: Path) -> list[Path]:
+    if not content_path.exists():
+        return []
+    if content_path.is_file():
+        return [content_path] if content_path.suffix.lower() in MANGA_EXTS else []
+    return sorted(p for p in content_path.rglob("*") if _real_file(p) and p.suffix.lower() in MANGA_EXTS)
+
+
+def _file_item(path: Path, kind: str) -> float | None:
+    """The one volume (or chapter) a file's name says, or None."""
+    from . import manga
+
+    rng = manga.release_range(path.stem, kind)
+    return rng[0] if rng and rng[0] == rng[1] else None
+
+
+def _import_manga(session: Session, grab: Grab, content_path: Path) -> Edition:
+    """File the volume (or chapter) the grab was for. A pack's other files
+    that are volumes the series wants and doesn't have are filed too, each
+    under its own volume."""
+    from . import manga
+
+    files = _manga_files(content_path)
+    if not files:
+        raise RuntimeError(f"No manga file (cbz/cbr/cb7/epub/pdf) found in {content_path}")
+    it = manga.item_of(grab.book)
+    source = None
+    if it is not None:
+        kind, n = it
+        exact = [f for f in files if _file_item(f, kind) == n]
+        if exact:
+            source = max(exact, key=lambda p: p.stat().st_size)
+        else:
+            # An omnibus file ("v01-03") holds it too.
+            holding = [f for f in files if _file_covers(f, kind, n)]
+            if holding:
+                source = holding[0]
+    if source is None:
+        if len(files) == 1:
+            source = files[0]
+        else:
+            what = manga.item_title("", it[0], it[1]).strip() if it else "this volume"
+            raise RuntimeError(f"No file for {what} among the {len(files)} files in {content_path}")
+    edition = _import_single_file(session, grab, MediaFormat.MANGA, source)
+    if it is not None and len(files) > 1:
+        _import_manga_pack(session, grab, files, source, it[0])
+    return edition
+
+
+def _file_covers(path: Path, kind: str, n: float) -> bool:
+    from . import manga, serial_names
+
+    return serial_names.covers(manga.release_range(path.stem, kind), n)
+
+
+def _import_manga_pack(session: Session, grab: Grab, files: list[Path], done: Path, kind: str) -> int:
+    from . import manga
+
+    wanted = manga.pack_items(session, grab.book)
+    filed = 0
+    for f in files:
+        if f == done:
+            continue
+        n = _file_item(f, kind)
+        book = wanted.get((kind, n)) if n is not None else None
+        if book is None:
+            continue
+        try:
+            _import_single_file(session, grab, MediaFormat.MANGA, f, book=book)
+            session.flush()
+            session.expire(book, ["editions"])
+            book_status.recompute(session, book)
+            filed += 1
+        except Exception:  # noqa: BLE001
+            log.exception("manga pack: could not file %s as %s", f.name, book.title)
+    if filed:
+        log.info("manga pack %r: filed %d more volume(s)", grab.release_title, filed)
+    return filed
+
+
 def _import_single_file(
-    session: Session, grab: Grab, fmt: MediaFormat, source: Path
+    session: Session, grab: Grab, fmt: MediaFormat, source: Path, book=None
 ) -> Edition:
-    """Place a single file into the library, creating or upgrading the Edition."""
-    twin = library_scan.same_file_elsewhere(session, source, grab.book_id)
+    """Place a single file into the library, creating or upgrading the Edition.
+    `book` is the grab's book unless given (another volume of a manga pack)."""
+    book = book if book is not None else grab.book
+    twin = library_scan.same_file_elsewhere(session, source, book.id)
     if twin is not None:
         raise WrongBook(
             f"This file is already in the library as “{twin.book.title}”"
         )
-    edition, old_path = _resolve_edition(session, grab.book_id, fmt)
+    edition, old_path = _resolve_edition(session, book.id, fmt)
     is_new = edition.id is None
 
     edition.quality = source.suffix.lower().lstrip(".")
@@ -393,7 +503,7 @@ def _import_single_file(
     # One book, one folder: an upgrade or another format joins the folder the
     # book already has; a new book follows the template.
     destination = library_scan.place(
-        grab.book, fmt, render_path(grab.book, edition, source.suffix.lower()), old_path,
+        book, fmt, render_path(book, edition, source.suffix.lower()), old_path,
         source.suffix.lower(),
     )
     _replace_file(old_path, source, destination)
@@ -401,7 +511,7 @@ def _import_single_file(
     edition.file_path = str(destination)
     edition.size_bytes = measure_path(destination)
     edition.downloaded_at = datetime.now()
-    _maybe_emit_folder_metadata(grab.book, destination, is_folder=False)
+    _maybe_emit_folder_metadata(book, destination, is_folder=False)
     return edition
 
 
@@ -515,13 +625,26 @@ def write_missing_opfs(session: Session) -> int:
     return written
 
 
+# A cover is a picture: anything bigger isn't one, and isn't kept.
+MAX_COVER_BYTES = 20 * 1024 * 1024
+
+
 def _write_cover(url: str, dest: Path) -> None:
+    """The book's cover beside it. Covers come from the metadata sites, so
+    only http(s) addresses are fetched, and at most MAX_COVER_BYTES are read
+    (streamed: a huge answer never sits in memory)."""
     if dest.exists():
         return  # idempotent — don't re-fetch on re-imports
-    with httpx.Client(timeout=10.0, follow_redirects=True) as c:
-        r = c.get(url)
+    if not url.lower().startswith(("http://", "https://")):
+        return  # e.g. /api/books/1/cover, an uploaded cover: already on disk
+    with httpx.Client(timeout=10.0, follow_redirects=True) as c, c.stream("GET", url) as r:
         r.raise_for_status()
-        dest.write_bytes(r.content)
+        data = bytearray()
+        for chunk in r.iter_bytes():
+            data += chunk
+            if len(data) > MAX_COVER_BYTES:
+                raise ValueError("cover is larger than 20 MB")
+    dest.write_bytes(bytes(data))
 
 
 def _write_nfo(book, dest: Path) -> None:

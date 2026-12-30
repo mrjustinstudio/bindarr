@@ -3,8 +3,8 @@
   "info": {
     "title": "Bindarr API",
     "summary": "Search, add and follow books, and see what Bindarr is downloading.",
-    "description": "Bindarr finds and downloads ebooks, audiobooks, comics and magazines, the way Radarr and Sonarr\ndo for movies and TV. One book can want more than one format at once (the ebook and the\naudiobook of the same title), and each format is grabbed and imported on its own.\n\nThis API is for other apps: request apps like Requestarr, reading apps like Bookend, dashboards\nand scripts. An app can:\n\n- search for books, authors, series and comics, and see which are already in the library,\n- add a book in one or more formats, change what it wants, or remove it,\n- follow authors and series, and refresh them,\n- see the wanted list and start a search,\n- follow downloads, history and the release calendar,\n- read Bindarr's reading lists.\n\n## Signing calls\n\nBindarr starts with no key, and every call is open. Once an admin makes a key, every call\nneeds it.\n\n1. In Bindarr, open Settings, Security, and under API key press Generate API key, then Copy.\n2. Send it on every call in the `X-Api-Key` header. Tools that can't set headers may add\n   `?api_key=` to the address instead.\n\n`GET /api/system/status` never needs a key, for health checks. Regenerating the key in Settings\nstops the old one at once.\n\n## Formats\n\nThe four library routes (`/api/ebooks`, `/api/audiobooks`, `/api/comics`, `/api/magazines`)\nare views of the same books. A book that wants the ebook and the audiobook shows in both, with\nthe same id, and `PATCH` on either changes the same book. Each book has four flags,\n`want_ebook`, `want_audiobook`, `want_comic` and `want_magazine`, and a `status` Bindarr works\nout from them (wanted, downloading, downloaded).\n\n## Errors\n\nErrors come back as JSON with a `detail` message:\n\n```json\n{\"detail\": \"Prowlarr isn't set up. Add it in Settings, Connections.\"}\n```\n\n- `401`: the key is missing or wrong.\n- `404`: no such book, author, series or list.\n- `400`: a needed service (Prowlarr, the download client, ComicVine) isn't set up, or the\n  request doesn't make sense.\n- `422`: a field is missing or has the wrong type; `detail` lists which.\n- `502`: a service Bindarr asked (a metadata site, Prowlarr) failed.\n",
-    "version": "0.7.0"
+    "description": "Bindarr finds and downloads ebooks, audiobooks, comics, manga and magazines, the way Radarr and Sonarr\ndo for movies and TV. One book can want more than one format at once (the ebook and the\naudiobook of the same title), and each format is grabbed and imported on its own.\n\nThis API is for other apps: request apps like Requestarr, reading apps like Bookend, dashboards\nand scripts. An app can:\n\n- search for books, authors, series and comics, and see which are already in the library,\n- add a book in one or more formats, change what it wants, or remove it,\n- follow authors and series, and refresh them,\n- add a manga (from AniList) and want its volumes, or a magazine and want its issues,\n- see the wanted list and start a search,\n- follow downloads, history and the release calendar,\n- read Bindarr's reading lists.\n\n## Signing calls\n\nBindarr starts with no key, and every call is open. Once an admin makes a key, every call\nneeds it.\n\n1. In Bindarr, open Settings, Security, and under API key press Generate API key, then Copy.\n2. Send it on every call in the `X-Api-Key` header. Tools that can't set headers may add\n   `?api_key=` to the address instead.\n\n`GET /api/health` and `GET /api/system/status` never need a key, for health checks. Regenerating the key in Settings\nstops the old one at once.\n\n## Formats\n\nThe five library routes (`/api/ebooks`, `/api/audiobooks`, `/api/comics`, `/api/manga`,\n`/api/magazines`) are views of the same books. A book that wants the ebook and the audiobook\nshows in both, with the same id, and `PATCH` on either changes the same book. Each book has five\nflags, `want_ebook`, `want_audiobook`, `want_comic`, `want_manga` and `want_magazine`, and a\n`status` Bindarr works out from them (wanted, downloading, downloaded).\n\nA manga is a series whose volumes (and, if asked, chapters not in a volume yet) are each one\nbook: find it with `GET /api/manga/lookup`, add it with `POST /api/manga/series`. A magazine is\na title whose dated issues are each one book: add it with `POST /api/magazines/titles`, and\nwant one issue with `POST /api/magazines/titles/{title_id}/issues`.\n\n## Errors\n\nErrors come back as JSON with a `detail` message:\n\n```json\n{\"detail\": \"Prowlarr isn't set up. Add it in Settings > Indexers.\"}\n```\n\n- `401`: the key is missing or wrong.\n- `404`: no such book, author, series or list.\n- `400`: a needed service (Prowlarr, the download client, ComicVine) isn't set up, or the\n  request doesn't make sense.\n- `422`: a field is missing or has the wrong type; `detail` lists which.\n- `502`: a service Bindarr asked (a metadata site, Prowlarr) failed.\n",
+    "version": "0.8.0-beta.1"
   },
   "servers": [
     {
@@ -83,6 +83,26 @@
             "ApiKeyQuery": []
           }
         ]
+      }
+    },
+    "/api/health": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Health check",
+        "description": "Only `{\"status\": \"ok\"}` or `\"fail\"` (HTTP 503) and the version, for uptime monitors and container health checks. Never needs a key. Fails when the database can't be written, the library disk is nearly full, or the database is from a newer build.",
+        "operationId": "health_api_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
       }
     },
     "/api/authors": {
@@ -754,18 +774,130 @@
           "ebooks"
         ],
         "summary": "List books that want the ebook",
+        "description": "Every book that wants the ebook format, with its status, cover and editions. For a long library ask one page at a time: `limit` (1 to 500) and `offset`, with `sort` (`title`, `author`, `status`, `added`) and `dir` (`asc`, `desc`). `q` keeps titles or authors containing it; `monitored`, `has_files` and `missing_files` (true) narrow it. `X-Total-Count` is every book of this format, `X-Filtered-Count` the ones the filter keeps. Without `limit` the whole list comes back.",
         "operationId": "list_ebooks_api_ebooks_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "monitored",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Monitored"
+            }
+          },
+          {
+            "name": "has_files",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Has Files"
+            }
+          },
+          {
+            "name": "missing_files",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Missing Files"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "title",
+                "author",
+                "status",
+                "added"
+              ],
+              "type": "string",
+              "default": "title",
+              "title": "Sort"
+            }
+          },
+          {
+            "name": "dir",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string",
+              "default": "asc",
+              "title": "Dir"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 500,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
+                  "type": "array",
                   "items": {
                     "$ref": "#/components/schemas/BookOut"
                   },
-                  "type": "array",
                   "title": "Response List Ebooks Api Ebooks Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -781,7 +913,6 @@
             }
           }
         },
-        "description": "Every book that wants the ebook format, with its status, cover and editions.",
         "security": [
           {
             "ApiKey": []
@@ -798,14 +929,14 @@
         "summary": "Add a book as a wanted ebook",
         "operationId": "add_ebook_api_ebooks_post",
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/CandidateIn"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -840,6 +971,161 @@
           }
         },
         "description": "Add a book from a search result (`provider` and `foreign_id` from `GET /api/search`) wanting the ebook. It is monitored, and the next auto-grab sweep looks for it. Adding a book that is already in the library adds the format to it instead of a second copy.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/ebooks/ids": {
+      "get": {
+        "tags": [
+          "ebooks"
+        ],
+        "summary": "Ids of the ebook books a filter keeps",
+        "description": "The same filter as the list (`q`, `monitored`, `has_files`, `missing_files`), answered with ids only, for acting on every match rather than one page.",
+        "operationId": "list_ebooks_ids_api_ebooks_ids_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "monitored",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Monitored"
+            }
+          },
+          {
+            "name": "has_files",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Has Files"
+            }
+          },
+          {
+            "name": "missing_files",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Missing Files"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "title",
+                "author",
+                "status",
+                "added"
+              ],
+              "type": "string",
+              "default": "title",
+              "title": "Sort"
+            }
+          },
+          {
+            "name": "dir",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string",
+              "default": "asc",
+              "title": "Dir"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 500,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  },
+                  "title": "Response List Ebooks Ids Api Ebooks Ids Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
         "security": [
           {
             "ApiKey": []
@@ -914,7 +1200,7 @@
         "tags": [
           "ebooks"
         ],
-        "summary": "Change a ebook",
+        "summary": "Change an ebook",
         "operationId": "update_ebook_api_ebooks__book_id__patch",
         "parameters": [
           {
@@ -1037,7 +1323,7 @@
         "tags": [
           "ebooks"
         ],
-        "summary": "Search releases for a ebook",
+        "summary": "Search releases for an ebook",
         "operationId": "search_ebook_releases_api_ebooks__book_id__releases_get",
         "parameters": [
           {
@@ -1102,7 +1388,7 @@
         "tags": [
           "ebooks"
         ],
-        "summary": "Grab a ebook release",
+        "summary": "Grab an ebook release",
         "operationId": "grab_ebook_release_api_ebooks__book_id__grab_post",
         "parameters": [
           {
@@ -1176,18 +1462,130 @@
           "audiobooks"
         ],
         "summary": "List books that want the audiobook",
+        "description": "Every book that wants the audiobook format, with its status, cover and editions. For a long library ask one page at a time: `limit` (1 to 500) and `offset`, with `sort` (`title`, `author`, `status`, `added`) and `dir` (`asc`, `desc`). `q` keeps titles or authors containing it; `monitored`, `has_files` and `missing_files` (true) narrow it. `X-Total-Count` is every book of this format, `X-Filtered-Count` the ones the filter keeps. Without `limit` the whole list comes back.",
         "operationId": "list_audiobooks_api_audiobooks_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "monitored",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Monitored"
+            }
+          },
+          {
+            "name": "has_files",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Has Files"
+            }
+          },
+          {
+            "name": "missing_files",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Missing Files"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "title",
+                "author",
+                "status",
+                "added"
+              ],
+              "type": "string",
+              "default": "title",
+              "title": "Sort"
+            }
+          },
+          {
+            "name": "dir",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string",
+              "default": "asc",
+              "title": "Dir"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 500,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
+                  "type": "array",
                   "items": {
                     "$ref": "#/components/schemas/BookOut"
                   },
-                  "type": "array",
                   "title": "Response List Audiobooks Api Audiobooks Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1203,7 +1601,6 @@
             }
           }
         },
-        "description": "Every book that wants the audiobook format, with its status, cover and editions.",
         "security": [
           {
             "ApiKey": []
@@ -1220,14 +1617,14 @@
         "summary": "Add a book as a wanted audiobook",
         "operationId": "add_audiobook_api_audiobooks_post",
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/CandidateIn"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -1262,6 +1659,161 @@
           }
         },
         "description": "Add a book from a search result (`provider` and `foreign_id` from `GET /api/search`) wanting the audiobook. It is monitored, and the next auto-grab sweep looks for it. Adding a book that is already in the library adds the format to it instead of a second copy.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/audiobooks/ids": {
+      "get": {
+        "tags": [
+          "audiobooks"
+        ],
+        "summary": "Ids of the audiobook books a filter keeps",
+        "description": "The same filter as the list (`q`, `monitored`, `has_files`, `missing_files`), answered with ids only, for acting on every match rather than one page.",
+        "operationId": "list_audiobooks_ids_api_audiobooks_ids_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "monitored",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Monitored"
+            }
+          },
+          {
+            "name": "has_files",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Has Files"
+            }
+          },
+          {
+            "name": "missing_files",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Missing Files"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "title",
+                "author",
+                "status",
+                "added"
+              ],
+              "type": "string",
+              "default": "title",
+              "title": "Sort"
+            }
+          },
+          {
+            "name": "dir",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string",
+              "default": "asc",
+              "title": "Dir"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 500,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  },
+                  "title": "Response List Audiobooks Ids Api Audiobooks Ids Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
         "security": [
           {
             "ApiKey": []
@@ -1336,7 +1888,7 @@
         "tags": [
           "audiobooks"
         ],
-        "summary": "Change a audiobook",
+        "summary": "Change an audiobook",
         "operationId": "update_audiobook_api_audiobooks__book_id__patch",
         "parameters": [
           {
@@ -1459,7 +2011,7 @@
         "tags": [
           "audiobooks"
         ],
-        "summary": "Search releases for a audiobook",
+        "summary": "Search releases for an audiobook",
         "operationId": "search_audiobook_releases_api_audiobooks__book_id__releases_get",
         "parameters": [
           {
@@ -1524,7 +2076,7 @@
         "tags": [
           "audiobooks"
         ],
-        "summary": "Grab a audiobook release",
+        "summary": "Grab an audiobook release",
         "operationId": "grab_audiobook_release_api_audiobooks__book_id__grab_post",
         "parameters": [
           {
@@ -1598,18 +2150,130 @@
           "comics"
         ],
         "summary": "List books that want the comic",
+        "description": "Every book that wants the comic format, with its status, cover and editions. For a long library ask one page at a time: `limit` (1 to 500) and `offset`, with `sort` (`title`, `author`, `status`, `added`) and `dir` (`asc`, `desc`). `q` keeps titles or authors containing it; `monitored`, `has_files` and `missing_files` (true) narrow it. `X-Total-Count` is every book of this format, `X-Filtered-Count` the ones the filter keeps. Without `limit` the whole list comes back.",
         "operationId": "list_comics_api_comics_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "monitored",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Monitored"
+            }
+          },
+          {
+            "name": "has_files",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Has Files"
+            }
+          },
+          {
+            "name": "missing_files",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Missing Files"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "title",
+                "author",
+                "status",
+                "added"
+              ],
+              "type": "string",
+              "default": "title",
+              "title": "Sort"
+            }
+          },
+          {
+            "name": "dir",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string",
+              "default": "asc",
+              "title": "Dir"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 500,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
+                  "type": "array",
                   "items": {
                     "$ref": "#/components/schemas/BookOut"
                   },
-                  "type": "array",
                   "title": "Response List Comics Api Comics Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1625,7 +2289,6 @@
             }
           }
         },
-        "description": "Every book that wants the comic format, with its status, cover and editions.",
         "security": [
           {
             "ApiKey": []
@@ -1642,14 +2305,14 @@
         "summary": "Add a book as a wanted comic",
         "operationId": "add_comic_api_comics_post",
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/CandidateIn"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -1684,6 +2347,161 @@
           }
         },
         "description": "Add a book from a search result (`provider` and `foreign_id` from `GET /api/search`) wanting the comic. It is monitored, and the next auto-grab sweep looks for it. Adding a book that is already in the library adds the format to it instead of a second copy.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/comics/ids": {
+      "get": {
+        "tags": [
+          "comics"
+        ],
+        "summary": "Ids of the comic books a filter keeps",
+        "description": "The same filter as the list (`q`, `monitored`, `has_files`, `missing_files`), answered with ids only, for acting on every match rather than one page.",
+        "operationId": "list_comics_ids_api_comics_ids_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "monitored",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Monitored"
+            }
+          },
+          {
+            "name": "has_files",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Has Files"
+            }
+          },
+          {
+            "name": "missing_files",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Missing Files"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "title",
+                "author",
+                "status",
+                "added"
+              ],
+              "type": "string",
+              "default": "title",
+              "title": "Sort"
+            }
+          },
+          {
+            "name": "dir",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string",
+              "default": "asc",
+              "title": "Dir"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 500,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  },
+                  "title": "Response List Comics Ids Api Comics Ids Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
         "security": [
           {
             "ApiKey": []
@@ -2455,13 +3273,13 @@
         ]
       }
     },
-    "/api/magazines": {
+    "/api/magazines/titles": {
       "get": {
         "tags": [
           "magazines"
         ],
-        "summary": "List books that want the magazine",
-        "operationId": "list_magazines_api_magazines_get",
+        "summary": "List magazines",
+        "operationId": "list_titles_api_magazines_titles_get",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -2469,10 +3287,10 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "$ref": "#/components/schemas/BookOut"
+                    "$ref": "#/components/schemas/TitleOut"
                   },
                   "type": "array",
-                  "title": "Response List Magazines Api Magazines Get"
+                  "title": "Response List Titles Api Magazines Titles Get"
                 }
               }
             }
@@ -2488,7 +3306,599 @@
             }
           }
         },
-        "description": "Every book that wants the magazine format, with its status, cover and editions.",
+        "description": "Every magazine title, with its issue counts and newest issue.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "magazines"
+        ],
+        "summary": "Add a magazine",
+        "description": "Add a magazine by name. `monitor_new` `all` wants every issue from today on; `none` only lists the issues found. Issues are found by searching Prowlarr for the name and reading the date in each release (\"Wired - January 2027\"), right away with `search_now` and again on each discovery sweep. Older issues found are listed unwanted.",
+        "operationId": "add_title_api_magazines_titles_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TitleIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitleOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/magazines/titles/{title_id}": {
+      "get": {
+        "tags": [
+          "magazines"
+        ],
+        "summary": "Get one magazine",
+        "operationId": "get_title_api_magazines_titles__title_id__get",
+        "parameters": [
+          {
+            "name": "title_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Title Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitleOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "One magazine with its issues (`items`), newest first.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "magazines"
+        ],
+        "summary": "Change a magazine",
+        "operationId": "update_title_api_magazines_titles__title_id__patch",
+        "parameters": [
+          {
+            "name": "title_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Title Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TitleUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitleOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "Change its name, cover, `monitor_new` (`all` or `none`), or `monitored` (look for issues at all).",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "magazines"
+        ],
+        "summary": "Remove a magazine",
+        "description": "Issues with a file stay in the library; the others are removed. Files are never deleted.",
+        "operationId": "delete_title_api_magazines_titles__title_id__delete",
+        "parameters": [
+          {
+            "name": "title_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Title Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/magazines/titles/{title_id}/refresh": {
+      "post": {
+        "tags": [
+          "magazines"
+        ],
+        "summary": "Look for a magazine's issues",
+        "description": "Search Prowlarr for the magazine now and list the issues found. Needs Prowlarr.",
+        "operationId": "refresh_title_api_magazines_titles__title_id__refresh_post",
+        "parameters": [
+          {
+            "name": "title_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Title Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Refresh Title Api Magazines Titles  Title Id  Refresh Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/magazines/titles/{title_id}/issues": {
+      "post": {
+        "tags": [
+          "magazines"
+        ],
+        "summary": "Want one issue",
+        "description": "Want the issue of a date: `2027-01` for a monthly, `2027-01-03` for a weekly. It is listed if it wasn't.",
+        "operationId": "want_issue_api_magazines_titles__title_id__issues_post",
+        "parameters": [
+          {
+            "name": "title_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Title Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/magazines/titles/{title_id}/search": {
+      "post": {
+        "tags": [
+          "magazines"
+        ],
+        "summary": "Search for a magazine's issues",
+        "description": "Search now for every wanted issue that isn't here. Needs Prowlarr and a download client.",
+        "operationId": "search_title_api_magazines_titles__title_id__search_post",
+        "parameters": [
+          {
+            "name": "title_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Title Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Search Title Api Magazines Titles  Title Id  Search Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/magazines": {
+      "get": {
+        "tags": [
+          "magazines"
+        ],
+        "summary": "List books that want the magazine",
+        "description": "Every book that wants the magazine format, with its status, cover and editions. For a long library ask one page at a time: `limit` (1 to 500) and `offset`, with `sort` (`title`, `author`, `status`, `added`) and `dir` (`asc`, `desc`). `q` keeps titles or authors containing it; `monitored`, `has_files` and `missing_files` (true) narrow it. `X-Total-Count` is every book of this format, `X-Filtered-Count` the ones the filter keeps. Without `limit` the whole list comes back.",
+        "operationId": "list_magazines_api_magazines_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "monitored",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Monitored"
+            }
+          },
+          {
+            "name": "has_files",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Has Files"
+            }
+          },
+          {
+            "name": "missing_files",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Missing Files"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "title",
+                "author",
+                "status",
+                "added"
+              ],
+              "type": "string",
+              "default": "title",
+              "title": "Sort"
+            }
+          },
+          {
+            "name": "dir",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string",
+              "default": "asc",
+              "title": "Dir"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 500,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BookOut"
+                  },
+                  "title": "Response List Magazines Api Magazines Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
         "security": [
           {
             "ApiKey": []
@@ -2505,14 +3915,14 @@
         "summary": "Add a book as a wanted magazine",
         "operationId": "add_magazine_api_magazines_post",
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/CandidateIn"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -2547,6 +3957,161 @@
           }
         },
         "description": "Add a book from a search result (`provider` and `foreign_id` from `GET /api/search`) wanting the magazine. It is monitored, and the next auto-grab sweep looks for it. Adding a book that is already in the library adds the format to it instead of a second copy.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/magazines/ids": {
+      "get": {
+        "tags": [
+          "magazines"
+        ],
+        "summary": "Ids of the magazine books a filter keeps",
+        "description": "The same filter as the list (`q`, `monitored`, `has_files`, `missing_files`), answered with ids only, for acting on every match rather than one page.",
+        "operationId": "list_magazines_ids_api_magazines_ids_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "monitored",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Monitored"
+            }
+          },
+          {
+            "name": "has_files",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Has Files"
+            }
+          },
+          {
+            "name": "missing_files",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Missing Files"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "title",
+                "author",
+                "status",
+                "added"
+              ],
+              "type": "string",
+              "default": "title",
+              "title": "Sort"
+            }
+          },
+          {
+            "name": "dir",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string",
+              "default": "asc",
+              "title": "Dir"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 500,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  },
+                  "title": "Response List Magazines Ids Api Magazines Ids Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
         "security": [
           {
             "ApiKey": []
@@ -2877,6 +4442,1238 @@
         ]
       }
     },
+    "/api/manga/lookup": {
+      "get": {
+        "tags": [
+          "manga"
+        ],
+        "summary": "Look a manga up",
+        "description": "Search AniList for a manga by name (no key needed). Each result has `library`: the Bindarr manga it already is (`series_id`, how many volumes are wanted and here), or null. Light novels aren't listed; they are ebooks. Each result has `adult`: true when AniList marks it adult, false when AniList says not, null when it didn't say, never guessed. A request app that leaves adult titles out shows only `false`.",
+        "operationId": "lookup_api_manga_lookup_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 200,
+              "title": "Q"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Lookup Api Manga Lookup Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/manga/series": {
+      "get": {
+        "tags": [
+          "manga"
+        ],
+        "summary": "List manga",
+        "operationId": "list_series_api_manga_series_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MangaSeriesOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Series Api Manga Series Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "Every manga in Bindarr, with how many volumes and chapters are listed, wanted and here.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "manga"
+        ],
+        "summary": "Add a manga",
+        "operationId": "add_series_api_manga_series_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MangaAdd"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MangaSeriesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "Add a manga from a lookup result (send the result back, with `provider` `anilist`). `monitor` says which volumes to want: `all`, `future` (only ones that come out from now on) or `none`. `include_chapters` also wants chapters not in a volume yet. Its volumes are listed from AniList and MangaDex, and the next auto-grab sweep looks for the wanted ones. Adding a manga that is already here returns it.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/manga/series/{series_id}": {
+      "get": {
+        "tags": [
+          "manga"
+        ],
+        "summary": "Get one manga",
+        "operationId": "get_series_api_manga_series__series_id__get",
+        "parameters": [
+          {
+            "name": "series_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Series Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MangaSeriesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "One manga with its volumes and chapters (`items`), each a book.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "manga"
+        ],
+        "summary": "Change a manga",
+        "operationId": "update_series_api_manga_series__series_id__patch",
+        "parameters": [
+          {
+            "name": "series_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Series Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MangaUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MangaSeriesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "`monitor_new` (`all` or `none`) says whether new volumes are wanted; `include_chapters` and `monitored` (look for new volumes at all) can be changed too.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "manga"
+        ],
+        "summary": "Remove a manga",
+        "description": "Volumes with a file stay in the library; the others are removed. Files are never deleted.",
+        "operationId": "delete_series_api_manga_series__series_id__delete",
+        "parameters": [
+          {
+            "name": "series_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Series Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/manga/series/{series_id}/refresh": {
+      "post": {
+        "tags": [
+          "manga"
+        ],
+        "summary": "Refresh a manga",
+        "operationId": "refresh_series_api_manga_series__series_id__refresh_post",
+        "parameters": [
+          {
+            "name": "series_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Series Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MangaSeriesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "List the volumes (and chapters) AniList and MangaDex know that aren't listed yet.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/manga/series/{series_id}/volumes": {
+      "post": {
+        "tags": [
+          "manga"
+        ],
+        "summary": "List volumes by hand",
+        "operationId": "add_volumes_api_manga_series__series_id__volumes_post",
+        "parameters": [
+          {
+            "name": "series_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Series Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VolumesIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MangaSeriesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "List volumes 1 to `up_to`, for a manga neither AniList nor MangaDex counts yet.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/manga/series/{series_id}/search": {
+      "post": {
+        "tags": [
+          "manga"
+        ],
+        "summary": "Search for a manga's volumes",
+        "description": "Search now for every wanted volume that isn't here. Needs Prowlarr and a download client.",
+        "operationId": "search_series_api_manga_series__series_id__search_post",
+        "parameters": [
+          {
+            "name": "series_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Series Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Search Series Api Manga Series  Series Id  Search Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/manga": {
+      "get": {
+        "tags": [
+          "manga"
+        ],
+        "summary": "List books that want the manga",
+        "description": "Every book that wants the manga format, with its status, cover and editions. For a long library ask one page at a time: `limit` (1 to 500) and `offset`, with `sort` (`title`, `author`, `status`, `added`) and `dir` (`asc`, `desc`). `q` keeps titles or authors containing it; `monitored`, `has_files` and `missing_files` (true) narrow it. `X-Total-Count` is every book of this format, `X-Filtered-Count` the ones the filter keeps. Without `limit` the whole list comes back.",
+        "operationId": "list_manga_api_manga_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "monitored",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Monitored"
+            }
+          },
+          {
+            "name": "has_files",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Has Files"
+            }
+          },
+          {
+            "name": "missing_files",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Missing Files"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "title",
+                "author",
+                "status",
+                "added"
+              ],
+              "type": "string",
+              "default": "title",
+              "title": "Sort"
+            }
+          },
+          {
+            "name": "dir",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string",
+              "default": "asc",
+              "title": "Dir"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 500,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BookOut"
+                  },
+                  "title": "Response List Manga Api Manga Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "manga"
+        ],
+        "summary": "Add a manga from a search result",
+        "description": "The same as `POST /api/manga/series`: a manga search result adds the whole manga.",
+        "operationId": "add_manga_api_manga_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MangaAdd"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MangaSeriesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/manga/ids": {
+      "get": {
+        "tags": [
+          "manga"
+        ],
+        "summary": "Ids of the manga books a filter keeps",
+        "description": "The same filter as the list (`q`, `monitored`, `has_files`, `missing_files`), answered with ids only, for acting on every match rather than one page.",
+        "operationId": "list_manga_ids_api_manga_ids_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "monitored",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Monitored"
+            }
+          },
+          {
+            "name": "has_files",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Has Files"
+            }
+          },
+          {
+            "name": "missing_files",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Missing Files"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "title",
+                "author",
+                "status",
+                "added"
+              ],
+              "type": "string",
+              "default": "title",
+              "title": "Sort"
+            }
+          },
+          {
+            "name": "dir",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string",
+              "default": "asc",
+              "title": "Dir"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 500,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  },
+                  "title": "Response List Manga Ids Api Manga Ids Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/manga/{book_id}": {
+      "get": {
+        "tags": [
+          "manga"
+        ],
+        "summary": "Get one manga",
+        "operationId": "get_item_api_manga__book_id__get",
+        "parameters": [
+          {
+            "name": "book_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Book Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "One book, with its editions (the files Bindarr has) and active downloads.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "manga"
+        ],
+        "summary": "Change a manga",
+        "operationId": "update_item_api_manga__book_id__patch",
+        "parameters": [
+          {
+            "name": "book_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Book Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BookUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "Change what a book wants or whether it is monitored, for example `{\"want_audiobook\": true}` to want the audiobook too. Only the fields sent change.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "manga"
+        ],
+        "summary": "Stop wanting the manga",
+        "operationId": "delete_item_api_manga__book_id__delete",
+        "parameters": [
+          {
+            "name": "book_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Book Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "The book stops wanting the manga. If it then wants no format and has no files, it is removed from Bindarr (and a reading list won't add it again). Files on disk are never deleted here.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/manga/{book_id}/releases": {
+      "get": {
+        "tags": [
+          "manga"
+        ],
+        "summary": "Search releases for a manga",
+        "operationId": "search_item_releases_api_manga__book_id__releases_get",
+        "parameters": [
+          {
+            "name": "book_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Book Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Release"
+                  },
+                  "title": "Response Search Item Releases Api Manga  Book Id  Releases Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "Ask Prowlarr for releases of this book in the manga format, scored against the quality profile, best first. Needs Prowlarr.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/manga/{book_id}/grab": {
+      "post": {
+        "tags": [
+          "manga"
+        ],
+        "summary": "Grab a manga release",
+        "operationId": "grab_item_release_api_manga__book_id__grab_post",
+        "parameters": [
+          {
+            "name": "book_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Book Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrabIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Grab Item Release Api Manga  Book Id  Grab Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "Send one release from the releases list to the download client. Needs a download client.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
     "/api/search/match": {
       "post": {
         "tags": [
@@ -2945,7 +5742,7 @@
           "search"
         ],
         "summary": "Search for books",
-        "description": "Search the metadata sources for a book by title, author or ISBN. `format` picks the sources (comics ask ComicVine first). With `with_library=true` each result says whether the library already has it.",
+        "description": "Search the metadata sources for a book by title, author or ISBN. `format` picks the sources (comics ask ComicVine first). With `with_library=true` each result says whether the library already has it. Every result has `adult`: for manga, AniList's mark (true for adult titles, false when AniList says not, null when it didn't say); null for books.",
         "operationId": "search_api_search_get",
         "parameters": [
           {
@@ -3246,7 +6043,7 @@
           "search"
         ],
         "summary": "Look one book up",
-        "description": "One book by its `provider` and `foreign_id`, with the library's copy of it if there is one.",
+        "description": "One book by its `provider` and `foreign_id`, with the library's copy of it if there is one. `candidate.adult` is as in `GET /api/search`.",
         "operationId": "lookup_api_search_lookup_get",
         "parameters": [
           {
@@ -3474,7 +6271,7 @@
           "wanted"
         ],
         "summary": "The wanted list",
-        "description": "Monitored books still missing a format they want. Filter by format and status; paged.",
+        "description": "Monitored books still missing a format they want. Filter by format and status; `q` keeps titles or authors containing it. One page at a time with `limit` (1 to 500) and `offset`; `X-Total-Count` and `X-Filtered-Count` (after `q`) say how many there are.",
         "operationId": "list_wanted_api_wanted_get",
         "parameters": [
           {
@@ -3523,19 +6320,42 @@
             }
           },
           {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Q"
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "type": "integer"
+                  "type": "integer",
+                  "maximum": 500,
+                  "minimum": 1
                 },
                 {
                   "type": "null"
                 }
               ],
               "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
             }
           }
         ],
@@ -3550,6 +6370,97 @@
                     "$ref": "#/components/schemas/BookOut"
                   },
                   "title": "Response List Wanted Api Wanted Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
+    },
+    "/api/wanted/counts": {
+      "get": {
+        "tags": [
+          "wanted"
+        ],
+        "summary": "Wanted, per format",
+        "description": "How many wanted books still lack each format (`ebook`, `audiobook`, `comic`, `magazine`, `manga`), for the same format and status filter as the wanted list.",
+        "operationId": "wanted_counts_api_wanted_counts_get",
+        "parameters": [
+          {
+            "name": "formats",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Formats"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/BookStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "integer"
+                  },
+                  "title": "Response Wanted Counts Api Wanted Counts Get"
                 }
               }
             }
@@ -4105,6 +7016,48 @@
           }
         ]
       }
+    },
+    "/api/library-folders": {
+      "get": {
+        "tags": [
+          "library-folders"
+        ],
+        "summary": "Library folders",
+        "operationId": "list_folders_api_library_folders_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response List Folders Api Library Folders Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing or wrong.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": "Invalid or missing API key"
+                }
+              }
+            }
+          }
+        },
+        "description": "The folders books are kept in: `folders` is a list of `{id, name, online}`; with an admin's key each also has `path`, `read_only`, `free_bytes`, `total_bytes` and `default_for` (the kinds that go there), plus `defaults` (kind to folder id). To choose where a new book's files go, send `library_folder_id` with the add call; an unknown or read-only folder is answered 400.",
+        "security": [
+          {
+            "ApiKey": []
+          },
+          {
+            "ApiKeyQuery": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -4282,6 +7235,17 @@
             "type": "integer",
             "title": "Id"
           },
+          "library_folder_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Library Folder Id"
+          },
           "name": {
             "type": "string",
             "title": "Name"
@@ -4321,6 +7285,17 @@
               }
             ],
             "title": "Last Refresh Added"
+          },
+          "monitor_option": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monitor Option"
           }
         },
         "type": "object",
@@ -4431,6 +7406,11 @@
             "type": "boolean",
             "title": "Want Magazine"
           },
+          "want_manga": {
+            "type": "boolean",
+            "title": "Want Manga",
+            "default": false
+          },
           "has_ebook": {
             "type": "boolean",
             "title": "Has Ebook"
@@ -4446,6 +7426,11 @@
           "has_magazine": {
             "type": "boolean",
             "title": "Has Magazine"
+          },
+          "has_manga": {
+            "type": "boolean",
+            "title": "Has Manga",
+            "default": false
           },
           "status": {
             "$ref": "#/components/schemas/BookStatus"
@@ -4554,6 +7539,31 @@
               }
             ],
             "title": "Searches"
+          },
+          "library_folder_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Library Folder Id"
+          },
+          "library_folder": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Library Folder"
           }
         },
         "type": "object",
@@ -4665,6 +7675,17 @@
             ],
             "title": "Want Magazine"
           },
+          "want_manga": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Want Manga"
+          },
           "status": {
             "anyOf": [
               {
@@ -4737,6 +7758,17 @@
               }
             ],
             "title": "Field Locks"
+          },
+          "library_folder_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Library Folder Id"
           }
         },
         "type": "object",
@@ -4890,6 +7922,47 @@
             ],
             "title": "Page Count"
           },
+          "volumes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volumes"
+          },
+          "chapters": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chapters"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "alt_titles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Alt Titles",
+            "default": []
+          },
           "also_audiobook": {
             "type": "boolean",
             "title": "Also Audiobook",
@@ -4899,6 +7972,28 @@
             "type": "boolean",
             "title": "Also Ebook",
             "default": false
+          },
+          "author_monitor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author Monitor"
+          },
+          "library_folder_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Library Folder Id"
           }
         },
         "type": "object",
@@ -5445,6 +8540,457 @@
         ],
         "title": "ImportListOut"
       },
+      "IssueIn": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}(-\\d{2})?$",
+            "title": "Date"
+          },
+          "monitored": {
+            "type": "boolean",
+            "title": "Monitored",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "date"
+        ],
+        "title": "IssueIn"
+      },
+      "MangaAdd": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "foreign_id": {
+            "type": "string",
+            "title": "Foreign Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "authors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Authors",
+            "default": []
+          },
+          "series": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Series"
+          },
+          "series_position": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Series Position"
+          },
+          "series_foreign_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Series Foreign Id"
+          },
+          "isbn13": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Isbn13"
+          },
+          "cover_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Url"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "published_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published Date"
+          },
+          "publisher": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publisher"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "page_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Count"
+          },
+          "volumes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volumes"
+          },
+          "chapters": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chapters"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "alt_titles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Alt Titles",
+            "default": []
+          },
+          "also_audiobook": {
+            "type": "boolean",
+            "title": "Also Audiobook",
+            "default": false
+          },
+          "also_ebook": {
+            "type": "boolean",
+            "title": "Also Ebook",
+            "default": false
+          },
+          "author_monitor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author Monitor"
+          },
+          "library_folder_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Library Folder Id"
+          },
+          "monitor": {
+            "type": "string",
+            "title": "Monitor",
+            "default": "all"
+          },
+          "include_chapters": {
+            "type": "boolean",
+            "title": "Include Chapters",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "foreign_id",
+          "title"
+        ],
+        "title": "MangaAdd"
+      },
+      "MangaSeriesOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "library_folder_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Library Folder Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "author_id": {
+            "type": "integer",
+            "title": "Author Id"
+          },
+          "author": {
+            "type": "string",
+            "title": "Author"
+          },
+          "anilist_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anilist Id"
+          },
+          "mangadex_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mangadex Id"
+          },
+          "cover_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Url"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "alt_names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Alt Names"
+          },
+          "monitored": {
+            "type": "boolean",
+            "title": "Monitored"
+          },
+          "monitor_new": {
+            "type": "string",
+            "title": "Monitor New"
+          },
+          "include_chapters": {
+            "type": "boolean",
+            "title": "Include Chapters"
+          },
+          "volumes": {
+            "type": "integer",
+            "title": "Volumes"
+          },
+          "chapters": {
+            "type": "integer",
+            "title": "Chapters"
+          },
+          "wanted": {
+            "type": "integer",
+            "title": "Wanted"
+          },
+          "have": {
+            "type": "integer",
+            "title": "Have"
+          },
+          "last_refreshed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Refreshed At"
+          },
+          "items": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/BookOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "author_id",
+          "author",
+          "anilist_id",
+          "mangadex_id",
+          "cover_url",
+          "description",
+          "alt_names",
+          "monitored",
+          "monitor_new",
+          "include_chapters",
+          "volumes",
+          "chapters",
+          "wanted",
+          "have",
+          "last_refreshed_at"
+        ],
+        "title": "MangaSeriesOut"
+      },
+      "MangaUpdate": {
+        "properties": {
+          "library_folder_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Library Folder Id"
+          },
+          "monitored": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monitored"
+          },
+          "monitor_new": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(all|none)$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monitor New"
+          },
+          "include_chapters": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Include Chapters"
+          }
+        },
+        "type": "object",
+        "title": "MangaUpdate"
+      },
       "MatchBody": {
         "properties": {
           "items": {
@@ -5531,7 +9077,8 @@
           "ebook",
           "audiobook",
           "comic",
-          "magazine"
+          "magazine",
+          "manga"
         ],
         "title": "MediaFormat"
       },
@@ -5708,6 +9255,17 @@
             "type": "integer",
             "title": "Id"
           },
+          "library_folder_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Library Folder Id"
+          },
           "name": {
             "type": "string",
             "title": "Name"
@@ -5803,6 +9361,284 @@
         ],
         "title": "SeriesOut"
       },
+      "TitleIn": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "publisher": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publisher"
+          },
+          "monitor_new": {
+            "type": "string",
+            "pattern": "^(all|none)$",
+            "title": "Monitor New",
+            "default": "all"
+          },
+          "cover_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1024
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Url"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "search_now": {
+            "type": "boolean",
+            "title": "Search Now",
+            "default": true
+          },
+          "library_folder_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Library Folder Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "TitleIn"
+      },
+      "TitleOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "library_folder_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Library Folder Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "publisher": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publisher"
+          },
+          "cover_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Url"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "monitored": {
+            "type": "boolean",
+            "title": "Monitored"
+          },
+          "monitor_new": {
+            "type": "string",
+            "title": "Monitor New"
+          },
+          "monitor_since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monitor Since"
+          },
+          "issues": {
+            "type": "integer",
+            "title": "Issues"
+          },
+          "wanted": {
+            "type": "integer",
+            "title": "Wanted"
+          },
+          "have": {
+            "type": "integer",
+            "title": "Have"
+          },
+          "latest_issue": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Issue"
+          },
+          "last_refreshed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Refreshed At"
+          },
+          "items": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/BookOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "publisher",
+          "cover_url",
+          "description",
+          "monitored",
+          "monitor_new",
+          "monitor_since",
+          "issues",
+          "wanted",
+          "have",
+          "latest_issue",
+          "last_refreshed_at"
+        ],
+        "title": "TitleOut"
+      },
+      "TitleUpdate": {
+        "properties": {
+          "library_folder_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Library Folder Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "monitored": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monitored"
+          },
+          "monitor_new": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(all|none)$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monitor New"
+          },
+          "cover_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1024
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Url"
+          }
+        },
+        "type": "object",
+        "title": "TitleUpdate"
+      },
       "ValidationError": {
         "properties": {
           "loc": {
@@ -5842,6 +9678,26 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "VolumesIn": {
+        "properties": {
+          "up_to": {
+            "type": "integer",
+            "maximum": 400.0,
+            "minimum": 1.0,
+            "title": "Up To"
+          },
+          "monitored": {
+            "type": "boolean",
+            "title": "Monitored",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "up_to"
+        ],
+        "title": "VolumesIn"
       },
       "WantBody": {
         "properties": {
@@ -5908,7 +9764,11 @@
     },
     {
       "name": "magazines",
-      "description": "The magazine view of the library. Each issue is one book."
+      "description": "Magazine titles and their issues. Each issue is one book."
+    },
+    {
+      "name": "manga",
+      "description": "Manga from AniList. Each volume (or chapter) is one book."
     },
     {
       "name": "search",
@@ -5933,6 +9793,10 @@
     {
       "name": "history",
       "description": "Every grab and import, newest first."
+    },
+    {
+      "name": "library-folders",
+      "description": ""
     }
   ]
 }

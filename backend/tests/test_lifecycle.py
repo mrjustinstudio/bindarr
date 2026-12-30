@@ -83,3 +83,39 @@ def test_restart_distinct_from_shutdown_in_logs(captured_signals):
     reasons = [s["reason"] for s in captured_signals]
     if len(reasons) == 2:
         assert reasons == ["restart", "shutdown"]
+
+
+def test_restart_and_shutdown_are_written_to_events(captured_signals):
+    with TestClient(app) as c:
+        c.post("/api/system/restart")
+        c.post("/api/system/shutdown")
+        actions = [e["action"] for e in c.get("/api/system/events").json()["events"]]
+    assert "restarted Bindarr" in actions and "shut down Bindarr" in actions
+
+
+def test_the_menu_offers_shut_down_only_outside_a_container(monkeypatch):
+    monkeypatch.setattr(system_api, "in_container", lambda: True)
+    with TestClient(app) as c:
+        body = c.get("/api/system/lifecycle").json()
+        assert body["in_container"] is True and body["can_shut_down"] is False and body["started"]
+    monkeypatch.setattr(system_api, "in_container", lambda: False)
+    with TestClient(app) as c:
+        assert c.get("/api/system/lifecycle").json()["can_shut_down"] is True
+
+
+def test_a_restart_lets_a_running_folder_job_finish_its_item(monkeypatch):
+    import threading
+
+    from bindarr.services import folder_scan
+
+    j = folder_scan.Job(folder_id=99, kind="confirm")
+    folder_scan._jobs[99] = j
+
+    def worker():
+        j.stop.wait(5)  # stops after its current item
+        folder_scan._finish(j)
+
+    threading.Thread(target=worker, daemon=True).start()
+    folder_scan.stop_all(5)
+    assert j.state == "stopped"
+    folder_scan._jobs.pop(99, None)

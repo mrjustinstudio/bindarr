@@ -49,6 +49,10 @@ def read(path: Path) -> EpubMeta | None:
         with zipfile.ZipFile(path) as z:
             opf_name = None
             try:
+                # Capped like the OPF: a tiny EPUB can declare a container.xml
+                # that unpacks to gigabytes (a zip bomb).
+                if z.getinfo("META-INF/container.xml").file_size > MAX_OPF_BYTES:
+                    raise KeyError("container.xml too large")
                 container = ET.fromstring(z.read("META-INF/container.xml"))
                 root = container.find(f".//{_CONTAINER}rootfile")
                 if root is not None:

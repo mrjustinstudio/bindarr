@@ -408,3 +408,62 @@ def test_startup_writes_missing_opfs_only_in_book_folders():
         assert write_missing_opfs(session) == 1
     assert (folder / "metadata.opf").exists()
     assert not (lib / "Ernest Cline/metadata.opf").exists()
+
+
+def test_adopting_saves_each_copy_so_other_writers_never_wait(monkeypatch):
+    """A big library check (50,000 books) must not hold the database's write
+    lock from the first copy it adopts to the last: sign-ins, imports and the
+    discovery sweep would each wait and fail with "database is locked"."""
+    import sqlite3
+
+    _library_with_ready_player()
+    real_adopt = library_scan.adopt
+    probed = []
+
+    def adopt(session, book, fmt, look):
+        if book.title == "Armada":  # after Ready Player Two was adopted
+            other = sqlite3.connect(engine.url.database, timeout=0)
+            try:
+                other.execute("UPDATE books SET title = title WHERE id = ?", (book.id,))
+                other.commit()
+                probed.append("wrote")
+            finally:
+                other.close()
+        return real_adopt(session, book, fmt, look)
+
+    monkeypatch.setattr(library_scan, "adopt", adopt)
+    with SessionLocal() as session:
+        rpt = _book(session, "Ready Player Two")
+        nowhere = _book(session, "Armada")
+        session.commit()
+        assert adopt_from_library(session, [rpt, nowhere]) == 1
+    assert probed == ["wrote"]
+
+
+def test_the_library_check_asks_the_database_the_same_few_times_for_any_number_of_books():
+    from sqlalchemy import event
+
+    from bindarr.db import engine as the_engine
+    from bindarr.services import grab_sweep
+
+    _library_with_ready_player()
+
+    def statements(n):
+        with SessionLocal() as session:
+            for i in range(n):
+                _book(session, f"Made-up Title {n}-{i}")
+            session.commit()
+        seen = []
+
+        def count(_c, _cur, statement, *_a, **_k):
+            seen.append(statement.split("FROM")[1][:60] if "FROM" in statement else statement[:60])
+
+        event.listen(the_engine, "before_cursor_execute", count)
+        try:
+            grab_sweep._eligible_targets(5)
+        finally:
+            event.remove(the_engine, "before_cursor_execute", count)
+        return seen
+
+    few, many = statements(5), statements(40)
+    assert len(many) - len(few) < 10, (len(few), len(many))

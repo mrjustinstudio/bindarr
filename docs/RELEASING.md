@@ -34,17 +34,29 @@ Later public changes are commits in the public repository, made with the same id
    date.
 3. Commit, then tag that commit `v<version>` (for example `v0.7.0`) and push the tag.
 
-A tag with a hyphen (`v1.0.0-rc1`) is a pre-release: the image gets its version tag but not
-`latest`, the GitHub release is marked Pre-release instead of Latest, and the Homebrew tap
-stays on the last full release. Any other tag is a full release, marked Latest.
+Image tags have no `v` (`v1.2.0` publishes `:1.2.0`). Which other tags move
+(`scripts/image_tags.py`, from every version tag in the repository):
+
+1. A tag with a hyphen (`v1.2.0-beta.1`) is a pre-release: `:1.2.0-beta.1` and `:beta`. The
+   GitHub release is marked Pre-release and the Homebrew tap stays on the last full release.
+2. Any other tag is a full release: `:1.2.0`, `:1.2`, `:1`, `:latest` and `:beta`, marked Latest.
+3. A tag only moves forward: an older fix (`v0.9.1` after `v1.0.0`) gets `:0.9.1` and `:0.9`,
+   and leaves `:0`, `:latest`, `:beta`, the Latest mark and the tap on the newer release.
+
+Releases run one at a time, in the order the tags were pushed.
 
 The `Release` workflow (`.github/workflows/release.yml`) then:
 
 - stops if the tag isn't `v` plus the version in `backend/pyproject.toml`, or if the two
   version files disagree;
 - runs ruff, pytest, ESLint and Vitest on the tagged commit, and builds nothing if they fail;
-- builds the amd64 and arm64 images and pushes them to `ghcr.io/mrjustinstudio/bindarr` as
-  `<version>`, and as `latest` for a full release;
+- builds the amd64 and arm64 images with a build record (provenance) and a parts list (SBOM,
+  from Docker's scanner pinned by digest), pushes them to `ghcr.io/mrjustinstudio/bindarr` as
+  `<version>`, signs that image (`actions/attest-build-provenance`, pinned by commit), then
+  moves the other tags to the signed digest. A missing signature stops a full release; a
+  pre-release goes on with a warning;
+- attaches `bindarr-<version>-provenance.json` and one SPDX parts list per platform, and adds
+  the image tags and the `gh attestation verify` command to the release notes;
 - attaches the Python sdist, the Helm chart, the Homebrew formula, the Unraid, CasaOS and
   Umbrel files (Umbrel pinned to the image's version and digest), the changelog and the
   license to the GitHub release;
@@ -53,6 +65,12 @@ The `Release` workflow (`.github/workflows/release.yml`) then:
 
 Afterwards, `scripts/verify-release.sh` checks what a new user would see (anonymous image
 pull, Helm repo, Homebrew tap).
+
+Every job runs on `ubuntu-24.04` with Node 26.13.1, the same as `test.yml`, so a release never
+meets a machine the tests didn't. `test.yml`'s `frontend-newest` job runs the frontend checks on
+`ubuntu-latest` and the newest Node 26; once it has passed there for a while, move the pins
+forward together (a test checks they agree). Signing works once the release runs on the
+public repository (GitHub signs for public repositories on the free plan).
 
 ## Owner steps after the first release
 

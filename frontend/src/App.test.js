@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import { activityBadge, wantedBadge } from './App.jsx';
+import { activityBadge } from './App.jsx';
+import { navFor } from './nav.js';
 
 // Sidebar badges are pure functions over the /api/queue/attention
 // payload. Worth pinning the rendering decisions because they
@@ -35,26 +36,36 @@ describe('activityBadge', () => {
   });
 });
 
-describe('wantedBadge', () => {
-  test('null when wanted is zero', () => {
-    expect(wantedBadge({ wanted: 0 })).toBeNull();
-    expect(wantedBadge({})).toBeNull();
+// One sidebar in Servarr order (DESIGN-RULES B1.2), ending Settings then System.
+const labels = (items) => items.map((i) => i.label);
+describe('navFor', () => {
+  test('an admin gets the Servarr order, Settings then System last', () => {
+    expect(labels(navFor(true, '/wanted'))).toEqual([
+      'Library', 'Authors', 'Series', 'Manual import', 'Calendar', 'Activity', 'Wanted', 'Settings', 'System',
+    ]);
   });
 
-  test('renders neutral tone with the count', () => {
-    const badge = wantedBadge({ wanted: 12 });
-    expect(badge.tone).toBe('neutral');
-    expect(badge.label).toBe('12');
-    expect(badge.tooltip).toContain('12 monitored book');
+  test('the open part of the app shows its children', () => {
+    const items = navFor(true, '/system/logs');
+    const system = items.find((i) => i.label === 'System');
+    expect(system.open).toBe(true);
+    expect(labels(system.children)).toEqual(['Status', 'Tasks', 'Backup', 'Updates', 'Events', 'Logs']);
+    expect(items.find((i) => i.label === 'Library').open).toBe(false);
+    const library = navFor(true, '/comics').find((i) => i.label === 'Library');
+    expect(library.open).toBe(true);
+    expect(labels(library.children)).toEqual(['Dashboard', 'eBooks', 'Audiobooks', 'Comics', 'Manga', 'Magazines', 'Breakdowns']);
+    // A book page counts as the library; /systems is not System.
+    expect(navFor(true, '/books/3').find((i) => i.label === 'Library').open).toBe(true);
+    expect(navFor(true, '/systemsx').find((i) => i.label === 'System').open).toBe(false);
   });
 
-  test('caps display at 999+ when overflowing', () => {
-    const badge = wantedBadge({ wanted: 5000 });
-    expect(badge.label).toBe('999+');
-  });
-
-  test('singular tooltip when wanted=1', () => {
-    const badge = wantedBadge({ wanted: 1 });
-    expect(badge.tooltip).toBe('1 monitored book still wanted');
+  test('a User gets only what they can open, History moved up a level', () => {
+    const items = navFor(false, '/history');
+    expect(labels(items)).toEqual(['Library', 'Authors', 'Series', 'Calendar', 'History', 'Wanted']);
+    expect(items.find((i) => i.label === 'History').open).toBe(true);
+    const library = navFor(false, '/ebooks').find((i) => i.label === 'Library');
+    expect(library.to).toBe('/ebooks');
+    expect(labels(library.children)).toEqual(['eBooks', 'Audiobooks', 'Comics', 'Manga', 'Magazines']);
+    expect(navFor(true, '/ebooks').find((i) => i.label === 'Library').to).toBe('/dashboard');
   });
 });

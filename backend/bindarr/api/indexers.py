@@ -1,8 +1,13 @@
 import httpx
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
+
+from ..db import get_session
 
 from ..indexers import ProwlarrIndexer, ProwlarrUnavailable
+from ..services import indexer_status
 from ..services.connection_tests import record_test
+from ..words import tr
 
 router = APIRouter()
 
@@ -19,7 +24,7 @@ async def test_prowlarr() -> dict:
     try:
         indexer = ProwlarrIndexer.from_config()
     except ProwlarrUnavailable as e:
-        return record_test("prowlarr", {"ok": False, "error": str(e)})
+        return record_test("prowlarr", {"ok": False, "error": tr(str(e))})
 
     try:
         info = await indexer.test()
@@ -27,14 +32,16 @@ async def test_prowlarr() -> dict:
         if e.response.status_code in (401, 403):
             return record_test(
                 "prowlarr",
-                {"ok": False, "error": "Authentication failed — check API key"},
+                {"ok": False, "error": tr("Authentication failed — check API key")},
             )
         return record_test(
             "prowlarr",
-            {"ok": False, "error": f"Prowlarr returned {e.response.status_code}"},
+            {"ok": False, "error": tr("Prowlarr returned {status}", status=e.response.status_code)},
         )
     except httpx.HTTPError as e:
-        return record_test("prowlarr", {"ok": False, "error": f"Connection failed: {e}"})
+        return record_test(
+            "prowlarr", {"ok": False, "error": tr("Connection failed: {reason}", reason=str(e))}
+        )
 
     return record_test("prowlarr", {"ok": True, **info})
 
@@ -52,15 +59,34 @@ async def prowlarr_indexers() -> dict:
     try:
         indexer = ProwlarrIndexer.from_config()
     except ProwlarrUnavailable as e:
-        return {"indexers": [], "selected": selected, "error": str(e)}
+        return {"indexers": [], "selected": selected, "error": tr(str(e))}
     try:
         items = await indexer.list_indexers()
     except httpx.HTTPStatusError as e:
         if e.response.status_code in (401, 403):
-            err = "Authentication failed — check API key"
+            err = tr("Authentication failed — check API key")
         else:
-            err = f"Prowlarr returned {e.response.status_code}"
+            err = tr("Prowlarr returned {status}", status=e.response.status_code)
         return {"indexers": [], "selected": selected, "error": err}
     except httpx.HTTPError as e:
-        return {"indexers": [], "selected": selected, "error": f"Connection failed: {e}"}
+        return {
+            "indexers": [],
+            "selected": selected,
+            "error": tr("Connection failed: {reason}", reason=str(e)),
+        }
     return {"indexers": items, "selected": selected, "error": None}
+
+
+@router.get("/status")
+def indexer_status_list(session: Session = Depends(get_session)) -> dict:
+    """Indexers that refused grabs, and which are paused right now."""
+    return {"indexers": indexer_status.describe(session)}
+
+
+@router.post("/status/{name}/resume")
+def indexer_status_resume(name: str, session: Session = Depends(get_session)) -> dict:
+    """Lift a pause by hand; the next grab may use the indexer at once."""
+    if not indexer_status.resume(session, name):
+        raise HTTPException(status_code=404, detail=tr("{name} isn't paused.", name=name))
+    session.commit()
+    return {"indexers": indexer_status.describe(session)}

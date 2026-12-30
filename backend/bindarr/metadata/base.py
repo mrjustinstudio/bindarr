@@ -36,6 +36,17 @@ class BookCandidate(BaseModel):
     # open_library `number_of_pages_median`. Null for ComicVine and
     # when the provider doesn't expose the field.
     page_count: int | None = None
+    # Manga (AniList): volumes and chapters out so far (null while it runs
+    # and AniList doesn't count them), RELEASING / FINISHED / ..., and the
+    # other names it goes by (romaji, native, synonyms), which releases use.
+    volumes: int | None = None
+    chapters: int | None = None
+    status: str | None = None
+    alt_titles: list[str] = []
+    # Manga (AniList's isAdult): True for adult titles, False when AniList
+    # says not, None when it didn't say (and for every other provider).
+    # Never guessed: a request app shows only False.
+    adult: bool | None = None
 
 
 class MetadataProvider(Protocol):

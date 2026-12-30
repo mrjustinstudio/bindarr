@@ -327,7 +327,7 @@ def test_answers_are_kept_and_problems_are_explained(fake, monkeypatch):
             classmethod(lambda cls: (_ for _ in ()).throw(cv.ComicVineUnavailable("no key"))),
         )
         r = client.get("/api/comicvine/volume/99")
-        assert r.status_code == 503 and "ComicVine API key" in r.json()["detail"]
+        assert r.status_code == 400 and "ComicVine API key" in r.json()["detail"]
 
 
 # -- asking for comics -------------------------------------------------------------

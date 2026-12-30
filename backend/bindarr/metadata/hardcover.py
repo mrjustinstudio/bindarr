@@ -20,7 +20,6 @@ from dataclasses import dataclass
 
 import httpx
 
-from .. import runtime_config
 from ..services.matching import same_title
 from .base import BookCandidate
 
@@ -246,16 +245,26 @@ class HardcoverProvider:
 
     @classmethod
     def from_config(cls) -> HardcoverProvider | None:
-        token = runtime_config.get_with_fallback("hardcover_api_key")
+        from ..services import key_health
+
+        token = key_health.saved_key("hardcover")
         if not token:
             return None
         return cls(token)
 
     def __init__(self, token: str) -> None:
-        self.token = token
+        from ..services import key_health
+
+        # Hardcover's page shows the key as "Bearer ...": sent once, not twice.
+        self.token = token = key_health.clean("hardcover", token)
         self._headers = {"Authorization": f"Bearer {token}"}
 
     async def _post(self, query: str, variables: dict) -> dict:
+        from ..services import key_health
+
+        # A key Hardcover refused isn't sent again until it changes, Test is
+        # pressed, or a day has passed (raises KeyRefused, an httpx.HTTPError).
+        key_health.guard("hardcover", self.token)
         async with httpx.AsyncClient(timeout=15.0) as client:
             r = await client.post(
                 API_URL,
@@ -267,6 +276,12 @@ class HardcoverProvider:
                 _number(r.headers.get("X-RateLimit-Daily-Remaining")),
                 time.monotonic(),
             )
+            key_health.check("hardcover", self.token, r)
+            if key_health.missing_permission(r):
+                # The key works but may not search the catalog: say which
+                # permission, not "refused" and not "no books".
+                log.warning("%s", key_health.cant("read:catalog"))
+                return {}
             r.raise_for_status()
             data = r.json()
             if "errors" in data:
@@ -387,9 +402,13 @@ class HardcoverProvider:
     async def _careful(self, query: str, variables: dict, calls: int) -> dict:
         """_post for extras: after any book search, and a failure is said
         rather than taken for "nothing found"."""
+        from ..services import key_health
+
         await self._room(calls)
         try:
             data = await self._post(query, variables)
+        except key_health.KeyRefused as e:
+            raise HardcoverBusy(str(e)) from e
         except (httpx.HTTPError, ValueError) as e:
             raise HardcoverBusy("Hardcover didn't answer") from e
         if not data:

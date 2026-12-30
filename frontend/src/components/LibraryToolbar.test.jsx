@@ -5,7 +5,7 @@
 
 import { describe, expect, test } from 'vitest';
 
-import { applyToolbar } from './LibraryToolbar.jsx';
+import { applyToolbar, toolbarParams } from './LibraryToolbar.jsx';
 
 const DEFAULT_STATE = {
   text: '',
@@ -118,5 +118,24 @@ describe('applyToolbar', () => {
     const before = rows.map((b) => b.id);
     applyToolbar(rows, { ...DEFAULT_STATE, sort: 'title', sortDir: 'asc' }, 'ebook');
     expect(rows.map((b) => b.id)).toEqual(before);
+  });
+});
+
+describe('toolbarParams', () => {
+  test('turns the toolbar into the list route parameters', () => {
+    const p = new URLSearchParams(
+      toolbarParams(
+        { ...DEFAULT_STATE, text: '  Le Guin ', chipMonitored: true, chipMissingFiles: true, sort: 'title', sortDir: 'asc' },
+        { limit: 120, offset: 240 },
+      ),
+    );
+    expect(Object.fromEntries(p)).toEqual({
+      q: 'Le Guin', monitored: 'true', missing_files: 'true', sort: 'title', dir: 'asc', limit: '120', offset: '240',
+    });
+  });
+
+  test('leaves out what is off, and the first page has no offset', () => {
+    const p = new URLSearchParams(toolbarParams(DEFAULT_STATE, { limit: 120 }));
+    expect(Object.fromEntries(p)).toEqual({ sort: 'added', dir: 'desc', limit: '120' });
   });
 });

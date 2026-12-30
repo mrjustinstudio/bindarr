@@ -21,6 +21,7 @@ def _reset_db(tmp_path, monkeypatch):
     runtime_config.set_(API_KEY_RC_KEY, "")
     # The wrong-password limit lives on the shared app: start each test clean.
     app.state.login_throttle = None
+    app.state.name_throttle = None
     yield
     Base.metadata.drop_all(engine)
 
@@ -183,15 +184,12 @@ def test_revoke_clears_the_key_and_reopens_access():
 
 def _setup_forms_auth(username="admin", password="hunter22!"):
     """Helper: configure forms auth + valid credentials in one call."""
-    from bindarr.security import (
-        AUTH_METHOD_RC_KEY,
-        AUTH_PASSWORD_HASH_RC_KEY,
-        AUTH_USERNAME_RC_KEY,
-        ensure_session_secret,
-        hash_password,
-    )
-    runtime_config.set_(AUTH_USERNAME_RC_KEY, username)
-    runtime_config.set_(AUTH_PASSWORD_HASH_RC_KEY, hash_password(password))
+    from bindarr import db, users
+    from bindarr.security import AUTH_METHOD_RC_KEY, ensure_session_secret
+
+    with db.SessionLocal() as session:
+        if users.by_name(session, username) is None:
+            users.add_user(session, users.SYSTEM, username, password, users.ADMIN)
     ensure_session_secret()
     runtime_config.set_(AUTH_METHOD_RC_KEY, "forms")
 
@@ -294,14 +292,14 @@ def test_credentials_endpoint_accepts_first_setup():
             json={"username": "admin", "password": "hunter22!"},
         )
         assert r.status_code == 200
-        # Persisted.
-        from bindarr.security import (
-            AUTH_PASSWORD_HASH_RC_KEY,
-            AUTH_USERNAME_RC_KEY,
-            verify_password,
-        )
-        assert runtime_config.get(AUTH_USERNAME_RC_KEY) == "admin"
-        assert verify_password("hunter22!", runtime_config.get(AUTH_PASSWORD_HASH_RC_KEY))
+        # Persisted as the first admin.
+        from bindarr import db, users
+        from bindarr.security import verify_password
+
+        with db.SessionLocal() as session:
+            u = users.by_name(session, "admin")
+            assert u is not None and u.role == users.ADMIN
+            assert verify_password("hunter22!", u.password_hash)
 
 
 def test_credentials_endpoint_rejects_short_passwords():
@@ -323,7 +321,7 @@ def test_method_endpoint_refuses_forms_without_credentials():
     with TestClient(app) as c:
         r = c.put("/api/auth/method", json={"method": "forms"})
         assert r.status_code == 400
-        assert "username" in r.json()["detail"].lower()
+        assert "admin account" in r.json()["detail"].lower()
 
 
 def test_method_endpoint_enables_forms_when_credentials_exist():
@@ -460,18 +458,119 @@ def test_ws_forms_mode_accepts_with_session_cookie():
 # ---- wrong-password limit and HTTPS cookie -----------------------------
 
 
-def test_login_locks_after_five_wrong_passwords():
+def test_login_slows_after_five_wrong_passwords():
     _setup_forms_auth()
     with TestClient(app) as c:
         for _ in range(5):
             r = c.post("/api/auth/login", json={"username": "admin", "password": "wrong"})
             assert r.status_code == 401
-        # Locked now: even the right password is refused until it ends.
+        # A wait now: even the right password waits until it ends.
         r = c.post("/api/auth/login", json={"username": "admin", "password": "hunter22!"})
         assert r.status_code == 429
         assert int(r.headers["Retry-After"]) > 0
-        assert "Try again in 15 minutes" in r.json()["detail"]
+        assert "Try again in 1 second" in r.json()["detail"]
 
+
+def test_the_wait_doubles_for_that_address_only():
+    from bindarr.login_throttle import LoginThrottle
+
+    now = [0.0]
+    t = LoginThrottle(clock=lambda: now[0])
+    for _ in range(5):
+        t.failed("1.2.3.4")
+    waits = []
+    for _ in range(5):
+        waits.append(t.retry_after("1.2.3.4"))
+        now[0] += waits[-1]
+        t.failed("1.2.3.4")
+    assert waits == [1, 2, 4, 8, 16]
+    assert t.retry_after("5.6.7.8") == 0  # another address isn't slowed
+    for _ in range(40):
+        t.failed("1.2.3.4")
+    assert t.retry_after("1.2.3.4") <= 15 * 60  # capped
+
+
+def test_wrong_passwords_from_many_addresses_never_lock_everyone_out():
+    """No limit for everybody at once: a stranger can't keep the owner out."""
+    from bindarr.login_throttle import LoginThrottle
+
+    t = LoginThrottle()
+    for i in range(500):
+        t.failed(f"10.0.{i // 250}.{i % 250}")
+    assert t.retry_after("192.168.1.20") == 0
+
+
+def test_a_browser_that_signed_in_before_skips_the_wait_for_its_name(monkeypatch):
+    """Someone who knows the name and keeps guessing from many addresses holds
+    that name's wait. The owner's browser, which signed in before, still gets
+    in; the wait per address still applies to it, and the trust ends with a
+    new password or on another account."""
+    from bindarr import db, users
+    from bindarr.api import security as security_api
+
+    from bindarr.login_throttle import LoginThrottle
+
+    monkeypatch.setattr(security_api, "_client", lambda request: request.headers.get("X-Test-Addr", "owner"))
+    # Time stands still, so a wait holds for the whole test.
+    app.state.login_throttle = LoginThrottle(clock=lambda: 1000.0)
+    app.state.name_throttle = LoginThrottle(free=10, cap=60, clock=lambda: 1000.0)
+    _setup_forms_auth()
+    _setup_forms_auth("kid", "kid-pass-1")
+    right = {"username": "admin", "password": "hunter22!"}
+    with TestClient(app) as owner, TestClient(app) as stranger:
+        assert owner.post("/api/auth/login", json=right).status_code == 200
+        assert owner.cookies.get("bindarr_device")
+        assert owner.post("/api/auth/logout").status_code == 200
+        for i in range(15):
+            r = stranger.post("/api/auth/login", json={"username": "admin", "password": "guess"},
+                              headers={"X-Test-Addr": f"10.0.0.{i}"})
+            assert r.status_code in (401, 429)
+        # A new browser elsewhere waits, even with the right password...
+        r = stranger.post("/api/auth/login", json=right, headers={"X-Test-Addr": "10.9.9.9"})
+        assert r.status_code == 429
+        # ...the owner's browser doesn't, and its own typo doesn't add to the wait.
+        assert owner.post("/api/auth/login", json={**right, "password": "typo"}).status_code == 401
+        assert owner.post("/api/auth/login", json=right).status_code == 200
+        # Its device cookie doesn't help on another account that is waiting.
+        for i in range(15):
+            stranger.post("/api/auth/login", json={"username": "kid", "password": "guess"},
+                          headers={"X-Test-Addr": f"10.1.0.{i}"})
+        assert owner.post("/api/auth/login", json={"username": "kid", "password": "kid-pass-1"}).status_code == 429
+        # A made-up or copied-and-changed device cookie doesn't either.
+        forged = TestClient(app)
+        forged.cookies.set("bindarr_device", owner.cookies.get("bindarr_device")[:-2] + "xx")
+        with forged:
+            assert forged.post("/api/auth/login", json=right, headers={"X-Test-Addr": "10.9.9.8"}).status_code == 429
+        # A new password ends the trust.
+        with db.SessionLocal() as s:
+            u = users.by_name(s, "admin")
+            u.session_version += 1
+            s.commit()
+        assert owner.post("/api/auth/login", json=right).status_code == 429
+    # The wait per address still applies to a known browser.
+    app.state.login_throttle = None
+    app.state.name_throttle = None
+    with TestClient(app) as owner:
+        assert owner.post("/api/auth/login", json=right).status_code == 200
+        for _ in range(5):
+            assert owner.post("/api/auth/login", json={**right, "password": "typo"}).status_code == 401
+        assert owner.post("/api/auth/login", json=right).status_code == 429
+
+
+def test_the_device_cookie_is_never_a_sign_in():
+    from bindarr.api import security as security_api
+
+    _setup_forms_auth()
+    with TestClient(app) as c:
+        assert c.post("/api/auth/login", json={"username": "admin", "password": "hunter22!"}).status_code == 200
+        device = c.cookies.get("bindarr_device")
+    assert security_api.DEVICE_COOKIE == "bindarr_device"
+    with TestClient(app) as c:
+        c.cookies.set("bindarr_session", device)
+        assert c.get("/api/settings").status_code == 401
+        c.cookies.clear()
+        c.cookies.set("bindarr_device", device)
+        assert c.get("/api/settings").status_code == 401
 
 def test_correct_password_resets_the_count():
     _setup_forms_auth()
@@ -782,7 +881,45 @@ def test_security_headers_on_api_errors_and_pages():
             assert r.headers["x-content-type-options"] == "nosniff"
             assert r.headers["referrer-policy"] == "same-origin"
             assert r.headers["x-frame-options"] == "SAMEORIGIN"
-            assert r.headers["content-security-policy"] == "frame-ancestors 'self'"
+            csp = r.headers["content-security-policy"]
+            assert "frame-ancestors 'self'" in csp
+            # Bindarr's own scripts only: no inline script, no eval.
+            assert "script-src 'self'" in csp and "unsafe-inline" not in csp.split("script-src")[1].split(";")[0]
+            assert "unsafe-eval" not in csp and "object-src 'none'" in csp and "base-uri 'self'" in csp
+            # No inline styles either (ZAP's CSP check): React's style={} goes through the DOM.
+            assert "unsafe-inline" not in csp
+            # Kept apart from other sites (ZAP's Spectre check), and no camera, location...
+            assert r.headers["cross-origin-opener-policy"] == "same-origin"
+            assert r.headers["cross-origin-embedder-policy"] == "credentialless"
+            assert r.headers["cross-origin-resource-policy"] == "same-origin"
+            assert "camera=()" in r.headers["permissions-policy"]
+            assert "geolocation=()" in r.headers["permissions-policy"]
+
+
+def test_page_scripts_are_compressed_and_kept_but_secrets_never_are():
+    """The page's scripts go compressed and are cached for a year (their
+    names change each build); /api/ answers and index.html, which carry keys,
+    are never compressed (BREACH-style guessing) or kept."""
+    from pathlib import Path
+
+    import bindarr
+
+    assets = Path(bindarr.__file__).parent / "static" / "assets"
+    big = max((p for p in assets.glob("*.js")), key=lambda p: p.stat().st_size, default=None)
+    if big is None:
+        pytest.skip("no built pages here (npm run build writes them)")
+    from bindarr.security import AUTH_METHOD_RC_KEY
+
+    runtime_config.set_(AUTH_METHOD_RC_KEY, "none")
+    with TestClient(app) as c:
+        r = c.get(f"/assets/{big.name}", headers={"Accept-Encoding": "gzip"})
+        assert r.status_code == 200
+        assert r.headers["content-encoding"] == "gzip"
+        assert r.headers["cache-control"] == "public, max-age=31536000, immutable"
+        page = c.get("/", headers={"Accept-Encoding": "gzip"})
+        assert "content-encoding" not in page.headers and page.headers["cache-control"] == "no-store"
+        api = c.get("/api/system/status", headers={"Accept-Encoding": "gzip"})
+        assert "content-encoding" not in api.headers
 
 
 def test_frame_ancestors_can_be_widened(monkeypatch):
@@ -791,14 +928,14 @@ def test_frame_ancestors_can_be_widened(monkeypatch):
     monkeypatch.setattr(config.settings, "frame_ancestors", "'self' https://home.example")
     with TestClient(app) as c:
         r = c.get("/api/system/status")
-        assert r.headers["content-security-policy"] == "frame-ancestors 'self' https://home.example"
+        assert r.headers["content-security-policy"].endswith("frame-ancestors 'self' https://home.example")
         assert "x-frame-options" not in r.headers
 
 
-def test_system_status_lists_all_four_media_types():
+def test_system_status_lists_all_five_media_types():
     with TestClient(app) as c:
         body = c.get("/api/system/status").json()
-    assert body["media_types"] == ["ebook", "audiobook", "comic", "magazine"]
+    assert body["media_types"] == ["ebook", "audiobook", "comic", "magazine", "manga"]
     assert "v1_scope" not in body
 
 
@@ -860,3 +997,42 @@ def test_auth_status_keeps_the_username_from_signed_out_visitors():
         assert out["configured"] is True and out["username"] is None
         c.post("/api/auth/login", json={"username": "admin", "password": "hunter22!"})
         assert c.get("/api/auth/status").json()["username"] == "admin"
+
+
+def test_the_api_pages_keep_their_own_scripts():
+    """/docs loads Swagger with inline scripts; it gets frame-ancestors only."""
+    from starlette.requests import Request
+
+    from bindarr.security import csp
+
+    def req(path):
+        return Request({"type": "http", "path": path, "root_path": "", "headers": [(b"host", b"nas:8787")],
+                        "query_string": b""})
+
+    assert csp(req("/docs"), "'self'") == "frame-ancestors 'self'"
+    page = csp(req("/books/1"), "'self'")
+    assert "script-src 'self'" in page and "ws://nas:8787" in page
+    bad = Request({"type": "http", "path": "/", "root_path": "", "query_string": b"",
+                   "headers": [(b"host", b"x; script-src *")]})
+    assert "script-src *" not in csp(bad, "'self'")
+
+
+def test_a_new_install_still_asks_for_sign_in_after_restarts():
+    """Through real starts (the lifespan runs each time): an empty database,
+    restart before setup, set up, restart again. Signed out, every start
+    answers 401; sign-in never turns itself off (the rule from the security
+    pass, after a new install elsewhere switched it off at its first restart)."""
+    _default_forms()
+    Base.metadata.drop_all(engine)  # nothing at all: a brand-new data folder
+    for _ in range(2):  # first start, then a restart before setup
+        with TestClient(app) as c:
+            r = c.get("/api/settings")
+            assert r.status_code == 401 and r.json().get("setup_required") is True
+    with TestClient(app) as c:
+        assert c.post("/api/auth/setup", json={"username": "owner", "password": "a-long-pass-1"}).status_code == 200
+    for _ in range(2):
+        with TestClient(app) as c:
+            assert c.get("/api/settings").status_code == 401
+            assert c.get("/api/authors").status_code == 401
+            assert c.post("/api/auth/login", json={"username": "owner", "password": "a-long-pass-1"}).status_code == 200
+            assert c.get("/api/settings").status_code == 200

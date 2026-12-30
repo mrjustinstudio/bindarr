@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useKeyboardShortcut } from '../keyboard.js';
-import { Working } from './Searching.jsx';
+import PageToolbar, { ToolbarAction } from './PageToolbar.jsx';
+import { useIsAdmin } from '../me.js';
+import { LayoutGrid, Newspaper, RefreshCcwDot, RefreshCw, Rss, Search, Table } from 'lucide-react';
+import { N, t, tp } from '../i18n.js';
 
 // Shared library toolbar — used by every MediaTab. Owns:
 // - sort selection (field + direction)
@@ -25,16 +28,24 @@ const DEFAULT_STATE = {
 };
 
 const SORT_OPTIONS = [
-  { value: 'added', label: 'Added' },
-  { value: 'title', label: 'Title' },
-  { value: 'author', label: 'Author' },
-  { value: 'status', label: 'Status' },
+  { value: 'added', label: N('Added') },
+  { value: 'title', label: N('Title') },
+  { value: 'author', label: N('Author') },
+  { value: 'status', label: N('Status') },
+];
+
+// Posters, Overview and Table (DESIGN-RULES B2.2). Overview was "list"
+// before; a saved "list" opens as Overview.
+const VIEWS = [
+  { value: 'poster', label: N('Posters'), icon: LayoutGrid },
+  { value: 'overview', label: N('Overview'), icon: Newspaper },
+  { value: 'table', label: N('Table'), icon: Table },
 ];
 
 const SIZE_OPTIONS = [
-  { value: 'sm', label: 'Small' },
-  { value: 'md', label: 'Medium' },
-  { value: 'lg', label: 'Large' },
+  { value: 'sm', label: N('Small') },
+  { value: 'md', label: N('Medium') },
+  { value: 'lg', label: N('Large') },
 ];
 
 export function useToolbarState(format) {
@@ -71,10 +82,27 @@ function loadState(storageKey) {
     const raw = window.localStorage.getItem(storageKey);
     if (!raw) return { ...DEFAULT_STATE };
     const parsed = JSON.parse(raw);
+    if (parsed.view === 'list') parsed.view = 'overview';
     return { ...DEFAULT_STATE, ...parsed };
   } catch {
     return { ...DEFAULT_STATE };
   }
+}
+
+// The toolbar's filter and sort as the list routes take them (the server
+// filters and sorts, so a library of any size loads one page at a time).
+export function toolbarParams(state, { limit, offset } = {}) {
+  const p = new URLSearchParams();
+  const text = (state.text || '').trim();
+  if (text) p.set('q', text);
+  if (state.chipMonitored) p.set('monitored', 'true');
+  if (state.chipHasFiles) p.set('has_files', 'true');
+  if (state.chipMissingFiles) p.set('missing_files', 'true');
+  p.set('sort', state.sort || 'added');
+  p.set('dir', state.sortDir === 'asc' ? 'asc' : 'desc');
+  if (limit != null) p.set('limit', String(limit));
+  if (offset) p.set('offset', String(offset));
+  return p.toString();
 }
 
 export function applyToolbar(books, state, format) {
@@ -127,6 +155,8 @@ export default function LibraryToolbar({
   onRssSync,
   onSearchFiltered,
 }) {
+  // The bulk actions (Update / RSS Sync / Search) are admin-only.
+  const admin = useIsAdmin();
   const filterCount = filtered ?? total ?? 0;
   const hasNarrowedView =
     state.text.trim() ||
@@ -146,128 +176,109 @@ export default function LibraryToolbar({
     },
   );
 
+  const actions = admin ? (
+    <>
+      <ToolbarAction
+        icon={RefreshCw}
+        label={t('Update library')}
+        onClick={onUpdateLibrary}
+        busy={busy.updateLibrary}
+        title={t('Look for new books by the authors and series you follow')}
+      />
+      <ToolbarAction
+        icon={RefreshCcwDot}
+        label={t('Update filtered')}
+        onClick={onUpdateFiltered}
+        busy={busy.updateFiltered}
+        disabled={!hasNarrowedView || filterCount === 0}
+        title={hasNarrowedView
+          ? tp(filterCount, 'Refresh metadata for the {n} filtered book', 'Refresh metadata for the {n} filtered books')
+          : t('Apply a filter first')}
+      />
+      <ToolbarAction
+        icon={Rss}
+        label={t('RSS sync')}
+        onClick={onRssSync}
+        busy={busy.rssSync}
+        title={t('Run the search for wanted books now')}
+      />
+      <ToolbarAction
+        icon={Search}
+        label={t('Search filtered')}
+        primary
+        onClick={onSearchFiltered}
+        busy={busy.searchFiltered}
+        disabled={!hasNarrowedView || filterCount === 0}
+        title={hasNarrowedView
+          ? tp(filterCount, 'Search Prowlarr for the {n} filtered book', 'Search Prowlarr for the {n} filtered books')
+          : t('Apply a filter first')}
+      />
+    </>
+  ) : null;
+
+  const options = (
+    <>
+      {/* Options */}
+      <Select
+        label={t('Size')}
+        value={state.posterSize}
+        options={SIZE_OPTIONS}
+        onChange={(value) => setState({ posterSize: value })}
+        disabled={state.view !== 'poster'}
+      />
+      {/* View */}
+      <div role="group" aria-label={t('View')} className="inline-flex rounded-sm border border-zinc-300 dark:border-zinc-700 overflow-hidden">
+        {VIEWS.map(({ value, label, icon: Icon }) => (
+          <ViewButton key={value} active={state.view === value} onClick={() => setState({ view: value })} title={t(label)}>
+            <Icon size={14} aria-hidden="true" />
+            <span className="ml-1 hidden sm:inline">{t(label)}</span>
+          </ViewButton>
+        ))}
+      </div>
+      {/* Sort */}
+      <Select
+        label={t('Sort')}
+        value={state.sort}
+        options={SORT_OPTIONS}
+        onChange={(value) => setState({ sort: value })}
+      />
+      <button
+        type="button"
+        onClick={() => setState({ sortDir: state.sortDir === 'asc' ? 'desc' : 'asc' })}
+        className="px-2 py-1.5 text-sm rounded-sm bg-white border border-zinc-300 text-zinc-700 hover:bg-zinc-50 dark:bg-zinc-900 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+        title={state.sortDir === 'asc' ? t('Ascending') : t('Descending')}
+        aria-label={t('Sort direction: {dir}', { dir: state.sortDir })}
+      >
+        {state.sortDir === 'asc' ? '↑' : '↓'}
+      </button>
+    </>
+  );
+
   return (
     <div className="space-y-2">
-      {/* Row 1: text filter + sort + size + view + counts */}
+      <PageToolbar label={t('Library actions')} actions={actions} options={options} />
+
+      {/* Filter: text and chips, with the count */}
       <div className="flex flex-wrap items-center gap-2">
         <input
           ref={filterInputRef}
           value={state.text}
           onChange={(e) => setState({ text: e.target.value })}
-          placeholder="Filter library by title or author…  (/ to focus)"
+          placeholder={t('Filter library by title or author…  (/ to focus)')}
+          aria-label={t('Filter library')}
           className="flex-1 min-w-[min(220px,100%)] px-3 py-1.5 rounded-md bg-white border border-zinc-300 text-zinc-900 placeholder-zinc-400 text-sm focus:outline-hidden focus:border-teal-600 focus:ring-1 focus:ring-teal-600 dark:bg-zinc-900 dark:border-zinc-700 dark:placeholder-zinc-500 dark:text-zinc-100 dark:focus:border-teal-400 dark:focus:ring-teal-400"
         />
-
-        <Select
-          label="Sort"
-          value={state.sort}
-          options={SORT_OPTIONS}
-          onChange={(value) => setState({ sort: value })}
-        />
-        <button
-          type="button"
-          onClick={() => setState({ sortDir: state.sortDir === 'asc' ? 'desc' : 'asc' })}
-          className="px-2 py-1.5 text-sm rounded-sm bg-white border border-zinc-300 text-zinc-700 hover:bg-zinc-50 dark:bg-zinc-900 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
-          title={state.sortDir === 'asc' ? 'Ascending' : 'Descending'}
-          aria-label={`Sort direction: ${state.sortDir}`}
-        >
-          {state.sortDir === 'asc' ? '↑' : '↓'}
-        </button>
-
-        <Select
-          label="Size"
-          value={state.posterSize}
-          options={SIZE_OPTIONS}
-          onChange={(value) => setState({ posterSize: value })}
-          disabled={state.view !== 'poster'}
-        />
-
-        <div className="inline-flex rounded-sm border border-zinc-300 dark:border-zinc-700 overflow-hidden">
-          <ViewButton
-            active={state.view === 'poster'}
-            onClick={() => setState({ view: 'poster' })}
-            title="Poster grid"
-          >
-            <GridIcon />
-          </ViewButton>
-          <ViewButton
-            active={state.view === 'list'}
-            onClick={() => setState({ view: 'list' })}
-            title="List"
-          >
-            <ListIcon />
-          </ViewButton>
-          <ViewButton
-            active={state.view === 'table'}
-            onClick={() => setState({ view: 'table' })}
-            title="Table"
-          >
-            <TableIcon />
-          </ViewButton>
-        </div>
-
+        <Chip on={state.chipMonitored} onClick={() => setState({ chipMonitored: !state.chipMonitored })}>
+          {t('Monitored')}
+        </Chip>
+        <Chip on={state.chipHasFiles} onClick={() => setState({ chipHasFiles: !state.chipHasFiles, chipMissingFiles: false })}>
+          {t('Has files')}
+        </Chip>
+        <Chip on={state.chipMissingFiles} onClick={() => setState({ chipMissingFiles: !state.chipMissingFiles, chipHasFiles: false })}>
+          {t('Missing files')}
+        </Chip>
         <span className="text-xs text-zinc-500 dark:text-zinc-400 ml-auto tabular-nums whitespace-nowrap">
-          {hasNarrowedView ? `${filterCount} of ${total}` : `${total} ${total === 1 ? 'book' : 'books'}`}
-        </span>
-      </div>
-
-      {/* Row 2: filter chips + actions */}
-      <div className="flex flex-wrap items-center gap-2">
-        <Chip
-          on={state.chipMonitored}
-          onClick={() => setState({ chipMonitored: !state.chipMonitored })}
-        >
-          Monitored
-        </Chip>
-        <Chip
-          on={state.chipHasFiles}
-          onClick={() =>
-            setState({ chipHasFiles: !state.chipHasFiles, chipMissingFiles: false })
-          }
-        >
-          Has files
-        </Chip>
-        <Chip
-          on={state.chipMissingFiles}
-          onClick={() =>
-            setState({ chipMissingFiles: !state.chipMissingFiles, chipHasFiles: false })
-          }
-        >
-          Missing files
-        </Chip>
-
-        <span className="ml-auto inline-flex items-center gap-1.5 flex-wrap">
-          <ActionButton onClick={onUpdateLibrary} busy={busy.updateLibrary}>
-            Update Library
-          </ActionButton>
-          <ActionButton
-            onClick={onUpdateFiltered}
-            busy={busy.updateFiltered}
-            disabled={!hasNarrowedView || filterCount === 0}
-            title={
-              hasNarrowedView
-                ? `Refresh metadata for the ${filterCount} filtered ${filterCount === 1 ? 'book' : 'books'}`
-                : 'Apply a filter first'
-            }
-          >
-            Update Filtered
-          </ActionButton>
-          <ActionButton onClick={onRssSync} busy={busy.rssSync}>
-            RSS Sync
-          </ActionButton>
-          <ActionButton
-            onClick={onSearchFiltered}
-            busy={busy.searchFiltered}
-            disabled={!hasNarrowedView || filterCount === 0}
-            variant="primary"
-            title={
-              hasNarrowedView
-                ? `Search Prowlarr for the ${filterCount} filtered ${filterCount === 1 ? 'book' : 'books'}`
-                : 'Apply a filter first'
-            }
-          >
-            Search Filtered
-          </ActionButton>
+          {hasNarrowedView ? t('{count} of {total}', { count: filterCount, total }) : tp(total ?? 0, '{n} book', '{n} books')}
         </span>
       </div>
     </div>
@@ -286,7 +297,7 @@ function Select({ label, value, options, onChange, disabled }) {
       >
         {options.map((o) => (
           <option key={o.value} value={o.value}>
-            {o.label}
+            {t(o.label)}
           </option>
         ))}
       </select>
@@ -301,7 +312,7 @@ function Chip({ on, onClick, children }) {
       onClick={onClick}
       className={`px-2.5 py-1 text-xs rounded-full border transition ${
         on
-          ? 'bg-teal-600 text-white border-teal-600 dark:bg-teal-500 dark:border-teal-500'
+          ? 'bg-teal-600 text-white border-teal-600 dark:bg-teal-600 dark:border-teal-500'
           : 'bg-white text-zinc-700 border-zinc-300 hover:border-zinc-400 dark:bg-zinc-900 dark:text-zinc-300 dark:border-zinc-700 dark:hover:border-zinc-600'
       }`}
     >
@@ -317,68 +328,13 @@ function ViewButton({ active, onClick, title, children }) {
       onClick={onClick}
       title={title}
       aria-pressed={active}
-      className={`px-2 py-1.5 transition ${
+      className={`inline-flex items-center px-2 py-1.5 text-xs transition ${
         active
-          ? 'bg-teal-600 text-white dark:bg-teal-500'
+          ? 'bg-teal-600 text-white dark:bg-teal-600'
           : 'bg-white text-zinc-600 hover:bg-zinc-50 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800'
       }`}
     >
       {children}
     </button>
-  );
-}
-
-function ActionButton({ onClick, busy, disabled, variant = 'secondary', title, children }) {
-  const base =
-    'px-2.5 py-1 text-xs rounded-sm transition disabled:opacity-50 disabled:cursor-not-allowed';
-  const cls =
-    variant === 'primary'
-      ? `${base} bg-teal-600 text-white hover:bg-teal-700 dark:bg-teal-500 dark:hover:bg-teal-400`
-      : `${base} bg-white border border-zinc-300 text-zinc-700 hover:bg-zinc-50 dark:bg-zinc-900 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800`;
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled || busy}
-      title={title}
-      className={cls}
-    >
-      {busy ? <Working>{children}</Working> : children}
-    </button>
-  );
-}
-
-function GridIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="3" y="3" width="7" height="7" />
-      <rect x="14" y="3" width="7" height="7" />
-      <rect x="3" y="14" width="7" height="7" />
-      <rect x="14" y="14" width="7" height="7" />
-    </svg>
-  );
-}
-
-function ListIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <line x1="8" y1="6" x2="21" y2="6" />
-      <line x1="8" y1="12" x2="21" y2="12" />
-      <line x1="8" y1="18" x2="21" y2="18" />
-      <line x1="3" y1="6" x2="3.01" y2="6" />
-      <line x1="3" y1="12" x2="3.01" y2="12" />
-      <line x1="3" y1="18" x2="3.01" y2="18" />
-    </svg>
-  );
-}
-
-function TableIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="3" y="3" width="18" height="18" rx="1" />
-      <line x1="3" y1="9" x2="21" y2="9" />
-      <line x1="3" y1="15" x2="21" y2="15" />
-      <line x1="12" y1="3" x2="12" y2="21" />
-    </svg>
   );
 }

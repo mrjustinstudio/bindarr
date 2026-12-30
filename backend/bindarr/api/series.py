@@ -12,12 +12,15 @@ from ..services.discovery import refresh_series_books
 from ..services.quality import QualityProfile, set_override
 from . import _library
 from ._library import BookOut
+from ..services import library_folders
+
 
 router = APIRouter()
 
 
 class SeriesOut(BaseModel):
     id: int
+    library_folder_id: int | None = None
     name: str
     author_id: int
     author: str
@@ -40,6 +43,10 @@ class SeriesIn(BaseModel):
 
 
 class SeriesUpdate(BaseModel):
+    # Several library folders: where this one's new files go (None or 0
+    # clears the choice; services/library_folders.target_for).
+    library_folder_id: int | None = None
+
     name: str | None = None
     monitored: bool | None = None
 
@@ -47,6 +54,7 @@ class SeriesUpdate(BaseModel):
 def _to_out(series: Series, book_count: int, size_bytes: int = 0) -> SeriesOut:
     return SeriesOut(
         id=series.id,
+        library_folder_id=series.library_folder_id,
         name=series.name,
         author_id=series.author_id,
         author=series.author.name if series.author else "Unknown Author",
@@ -164,6 +172,7 @@ def update_series(
     if series is None:
         raise HTTPException(status_code=404, detail="series not found")
     data = payload.model_dump(exclude_unset=True)
+    library_folders.set_choice(session, series, data)
     if "name" in data and data["name"]:
         series.name = data["name"]
     if "monitored" in data:
@@ -255,7 +264,7 @@ def set_series_quality_override(
     """Per-series profile takes precedence over per-author and global.
     Useful when one comic series has different quality preferences
     than the author's other work."""
-    if format_kind not in {"ebook", "audiobook", "comic", "magazine"}:
+    if format_kind not in {"ebook", "audiobook", "comic", "magazine", "manga"}:
         raise HTTPException(status_code=400, detail="unknown format_kind")
     series = session.get(Series, series_id)
     if series is None:

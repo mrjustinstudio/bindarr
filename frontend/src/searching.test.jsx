@@ -74,7 +74,7 @@ describe('searching for a book to add', () => {
     expect(screen.getByTestId('searching')).toBeInTheDocument();
     await held['/api/search?q=endymion&format=ebook']({}, 502);
     expect(screen.queryByTestId('searching')).toBeNull();
-    expect(screen.getByText(/502/)).toBeInTheDocument();
+    expect(screen.getByText(/busy or restarting/)).toBeInTheDocument();
     expect(screen.queryByText(/Nothing found/)).toBeNull();
   });
 });

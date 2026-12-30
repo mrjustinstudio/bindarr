@@ -20,6 +20,7 @@ class MediaFormat(StrEnum):
     AUDIOBOOK = "audiobook"
     COMIC = "comic"
     MAGAZINE = "magazine"
+    MANGA = "manga"
 
 
 class BookStatus(StrEnum):
@@ -40,6 +41,9 @@ class Author(Base):
     __tablename__ = "authors"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    # Several library folders: where this one's new files go (None: ask
+    # the next level up; services/library_folders.target_for).
+    library_folder_id: Mapped[int | None] = mapped_column()
     name: Mapped[str] = mapped_column(String(255), index=True)
     foreign_id: Mapped[str | None] = mapped_column(String(128), index=True)
     metadata_provider: Mapped[str | None] = mapped_column(String(64))
@@ -62,6 +66,13 @@ class Author(Base):
     # through to the global profile. Series-level overrides win over
     # author-level when both exist.
     quality_overrides: Mapped[str | None] = mapped_column(Text)
+    # Monitor option for books discovery finds (services/author_monitor.py):
+    # "all" (or empty), "future", "missing" or "none"; monitor_since is the "future" day.
+    monitor_new: Mapped[str | None] = mapped_column(String(16))
+    monitor_since: Mapped[date | None] = mapped_column(Date)
+    # Set when an import brought this author over with searches on hold
+    # (services/readarr_import.py); books discovery adds inherit it.
+    search_hold: Mapped[str | None] = mapped_column(String(32))
 
     series: Mapped[list["Series"]] = relationship(back_populates="author", cascade="all, delete-orphan")
     books: Mapped[list["Book"]] = relationship(back_populates="author", cascade="all, delete-orphan")
@@ -71,6 +82,9 @@ class Series(Base):
     __tablename__ = "series"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    # Several library folders: where this one's new files go (None: ask
+    # the next level up; services/library_folders.target_for).
+    library_folder_id: Mapped[int | None] = mapped_column()
     name: Mapped[str] = mapped_column(String(255), index=True)
     author_id: Mapped[int] = mapped_column(ForeignKey("authors.id"))
     # Pair (metadata_provider, foreign_id) when the series came from a
@@ -92,6 +106,25 @@ class Series(Base):
     # format_kind. When set, takes precedence over the author-level
     # override for books in this series.
     quality_overrides: Mapped[str | None] = mapped_column(Text)
+    # What the series is: None for a book series or a ComicVine run,
+    # "manga" (volumes from AniList / MangaDex, services/manga.py) or
+    # "magazine" (a magazine title whose dated issues are found in the
+    # indexers, services/magazines.py).
+    kind: Mapped[str | None] = mapped_column(String(16), index=True)
+    # Manga and magazines: "all" wants every new volume or issue discovery
+    # finds, "none" lists them unwanted. monitor_since is the day the title
+    # was added: magazine issues dated before it are only listed.
+    monitor_new: Mapped[str | None] = mapped_column(String(16))
+    monitor_since: Mapped[date | None] = mapped_column(Date)
+    # Manga: also want chapters that aren't in a volume yet.
+    include_chapters: Mapped[bool | None] = mapped_column()
+    cover_url: Mapped[str | None] = mapped_column(String(1024))
+    description: Mapped[str | None] = mapped_column(Text)
+    # Manga: MangaDex's id for the title (its volume and chapter list),
+    # found from the AniList id on the first refresh.
+    mangadex_id: Mapped[str | None] = mapped_column(String(64))
+    # Manga: the other names it goes by (JSON list), which releases often use.
+    alt_names: Mapped[str | None] = mapped_column(Text)
 
     author: Mapped[Author] = relationship(back_populates="series")
     books: Mapped[list["Book"]] = relationship(back_populates="series")
@@ -102,6 +135,9 @@ class Book(Base):
     __table_args__ = (UniqueConstraint("foreign_id", "metadata_provider", name="uq_book_foreign"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    # Several library folders: where this one's new files go (None: ask
+    # the next level up; services/library_folders.target_for).
+    library_folder_id: Mapped[int | None] = mapped_column()
     title: Mapped[str] = mapped_column(String(512), index=True)
     author_id: Mapped[int] = mapped_column(ForeignKey("authors.id"))
     series_id: Mapped[int | None] = mapped_column(ForeignKey("series.id"))
@@ -140,11 +176,18 @@ class Book(Base):
     # Format intentions — a book can want any combination of formats.
     # The marquee "acquire ebook AND audiobook simultaneously" feature is
     # just both flags set; auto-grab and import then run independently
-    # per format. Comic books pick up a third format with the same shape.
+    # per format. Comics, magazines and manga use the same shape.
     want_ebook: Mapped[bool] = mapped_column(default=True)
     want_audiobook: Mapped[bool] = mapped_column(default=False)
     want_comic: Mapped[bool] = mapped_column(default=False)
     want_magazine: Mapped[bool] = mapped_column(default=False)
+    # Manga volumes and chapters (Series.kind == "manga"). Added by
+    # migration 3 for older databases.
+    want_manga: Mapped[bool] = mapped_column(default=False)
+    # "readarr" (etc.) while a moved-over book waits for the person to let
+    # Bindarr search for it; the grab sweep skips it. A search the person
+    # starts on the book still runs.
+    search_hold: Mapped[str | None] = mapped_column(String(32), index=True)
     status: Mapped[BookStatus] = mapped_column(default=BookStatus.WANTED)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
@@ -267,6 +310,21 @@ class BlocklistEntry(Base):
     book: Mapped["Book"] = relationship()
 
 
+class IndexerStatus(Base):
+    """An indexer that refused grabs (HTTP 429 or 5xx) is paused as a whole,
+    for longer after each refusal in a row (services/indexer_status.py). Times
+    are UTC."""
+
+    __tablename__ = "indexer_status"
+
+    name: Mapped[str] = mapped_column(String(128), primary_key=True)
+    failures: Mapped[int] = mapped_column(default=0)
+    paused_until: Mapped[datetime | None] = mapped_column(DateTime)
+    last_error: Mapped[str | None] = mapped_column(Text)
+    last_failure_at: Mapped[datetime | None] = mapped_column(DateTime)
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
 class NotificationLog(Base):
     """One row per outbound notification dispatch attempt.
 
@@ -359,3 +417,98 @@ class ImportListItem(Base):
 
     import_list: Mapped["ImportList"] = relationship(back_populates="items")
     book: Mapped["Book | None"] = relationship()
+
+
+class User(Base):
+    """A person who signs in (DESIGN-RULES A8). Roles: "admin" can do
+    everything; "user" can browse read-only. `session_version` goes up on a
+    password reset or role change, which ends that person's sessions
+    everywhere (their cookies carry the old number)."""
+
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    username: Mapped[str] = mapped_column(String(64))
+    # Lower-cased name: names are unique whatever their case.
+    username_key: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    password_hash: Mapped[str] = mapped_column(String(256))
+    role: Mapped[str] = mapped_column(String(16), default="user")
+    session_version: Mapped[int] = mapped_column(default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # The language the pages come in (en, es, fr, de, pt-BR); None follows
+    # the browser. Nullable, so _add_missing_columns adds it on upgrade.
+    language: Mapped[str | None] = mapped_column(String(16), default=None)
+
+
+class SignIn(Base):
+    """One signed-in browser: its cookie names this row's `sid`. Signing out
+    deletes the row, which ends that sign-in on the server and nowhere else;
+    a password reset or role change still ends them all (session_version)."""
+
+    __tablename__ = "sign_ins"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    sid: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    user_id: Mapped[int] = mapped_column(index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class AuditEvent(Base):
+    """What admins did, for System > Events: who, what, to what, when."""
+
+    __tablename__ = "audit_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), index=True)
+    actor: Mapped[str] = mapped_column(String(64))
+    action: Mapped[str] = mapped_column(String(64))
+    target: Mapped[str | None] = mapped_column(String(128))
+    detail: Mapped[str | None] = mapped_column(Text)
+
+
+class LibraryFolder(Base):
+    """A folder that holds books (Radarr's root folders). Folder 1 is the
+    install's own library folder: its path is None and follows
+    BINDARR_LIBRARY_DIR (or <data>/library), as it always has."""
+
+    __tablename__ = "library_folders"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(128))
+    path: Mapped[str | None] = mapped_column(String(1024))
+    read_only: Mapped[bool] = mapped_column(default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    # How many items the last scan found here; an empty folder that had
+    # some is an unmounted share, so it counts as offline.
+    last_scan_items: Mapped[int | None] = mapped_column()
+
+
+class ScanItem(Base):
+    """One thing a library-folder scan found: a book file, or an audiobook's
+    folder. The scan only reads; confirming an item records an Edition at
+    the file's present path. Nothing is ever moved, renamed or deleted.
+
+    status: matched (sure) | unsure | unmatched | second_copy (the book
+    already has this format elsewhere: shown, never replaces it) |
+    confirmed | ignored | known (already recorded at this path)."""
+
+    __tablename__ = "scan_items"
+    __table_args__ = (UniqueConstraint("folder_id", "rel_path", name="uq_scan_item_path"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    folder_id: Mapped[int] = mapped_column(index=True)
+    rel_path: Mapped[str] = mapped_column(String(2048))
+    format: Mapped[str] = mapped_column(String(16))
+    size_bytes: Mapped[int | None] = mapped_column()
+    mtime: Mapped[float | None] = mapped_column()
+    status: Mapped[str] = mapped_column(String(16), index=True, default="unmatched")
+    guess_title: Mapped[str | None] = mapped_column(String(512))
+    guess_author: Mapped[str | None] = mapped_column(String(256))
+    isbn13: Mapped[str | None] = mapped_column(String(13))
+    book_id: Mapped[int | None] = mapped_column(index=True)
+    # A metadata match found by "Look up the rest" (BookCandidate as JSON),
+    # added as a new book when the item is confirmed.
+    candidate: Mapped[str | None] = mapped_column(Text)
+    note: Mapped[str | None] = mapped_column(String(512))
+    seen_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())

@@ -22,6 +22,7 @@ import httpx
 
 from .base import DownloadClientUnavailable, DownloadJob, SettingField, http_error, setting
 from .torrentfile import resolve
+from ..words import keep
 
 URL_KEY = "rtorrent_url"
 USER_KEY = "rtorrent_username"
@@ -31,13 +32,13 @@ DIR_KEY = "rtorrent_directory"
 FIELDS = (
     SettingField(
         key=URL_KEY,
-        label="rTorrent XML-RPC URL",
+        label=keep("rTorrent XML-RPC URL"),
         placeholder="http://localhost/RPC2",
-        help="ruTorrent: http://host/rutorrent/plugins/httprpc/action.php",
+        help=keep("ruTorrent: http://host/rutorrent/plugins/httprpc/action.php"),
     ),
-    SettingField(key=USER_KEY, label="Username", placeholder="leave empty if there is no login"),
-    SettingField(key=PASS_KEY, label="Password", secret=True),
-    SettingField(key=DIR_KEY, label="Download folder (optional)", placeholder="/downloads/bindarr"),
+    SettingField(key=USER_KEY, label=keep("Username"), placeholder="leave empty if there is no login"),
+    SettingField(key=PASS_KEY, label=keep("Password"), secret=True),
+    SettingField(key=DIR_KEY, label=keep("Download folder (optional)"), placeholder="/downloads/bindarr"),
 )
 
 _FIELDS = (
@@ -60,7 +61,7 @@ class RTorrentClient:
     label = "rTorrent"
     protocol = "torrent"
     fields = FIELDS
-    note = "Seeding limits come from rTorrent\u2019s own settings. Removing a download leaves its files."
+    note = keep("Seeding limits come from rTorrent\u2019s own settings. Removing a download leaves its files.")
 
     @staticmethod
     def is_configured() -> bool:

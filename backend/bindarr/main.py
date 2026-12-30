@@ -1,4 +1,5 @@
 import asyncio
+import mimetypes
 import re
 import logging
 from contextlib import asynccontextmanager
@@ -12,7 +13,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import __version__
+from . import __version__, urlbase, words
 from .api import router as api_router
 from .config import settings
 from .db import init_db
@@ -23,6 +24,7 @@ from .security import (
     get_auth_method,
 )
 from .services import logbuffer
+from .services.library_folders import FolderError
 from .services.grab_sweep import grab_sweep_loop
 from .services.import_lists import import_list_loop
 from .services.queue_watcher import watcher_loop
@@ -93,7 +95,16 @@ async def lifespan(app: FastAPI):
     existing_install = _db.has_tables()
     init_db()
     apply_auth_default(existing_install)
+    base = urlbase.load()
+    if base:
+        log.info("Serving under URL base %s", base)
     settings.library_dir.mkdir(parents=True, exist_ok=True)
+    # A readarr.db copy left over if Bindarr stopped between upload and reading.
+    from .services import readarr_import
+    from .services.moving_over import jobs as moving_over_jobs
+
+    readarr_import.remove_uploads()
+    moving_over_jobs.remove_uploads()
     await asyncio.to_thread(_repair_library)
     tasks = [
         asyncio.create_task(watcher_loop()),
@@ -110,7 +121,69 @@ async def lifespan(app: FastAPI):
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
-app = FastAPI(title="Bindarr", version=__version__, lifespan=lifespan)
+# No request body is read past this, signed in or not: without a limit,
+# anyone who can reach Bindarr could send one of any size (to the sign-in
+# routes too) and it would be kept in memory. Bigger ones get 413. Everything
+# but the uploads is a few KB; those set their own, just above the route's
+# own check so its words answer first: a cover (api/books.py), a reading-list
+# CSV (api/import_lists.py), a database to move over from (api/moving_over*.py)
+# and a database to restore (api/system.py).
+MAX_BODY = 1024 * 1024
+
+app = FastAPI(title="Bindarr", version=__version__, lifespan=lifespan, max_body_size=MAX_BODY)
+
+
+@app.exception_handler(FolderError)
+async def _folder_error(_request, exc: FolderError):
+    """A library-folder choice or change that can't be made: 400 with the
+    plain reason (services/library_folders.FolderError)."""
+    from fastapi.responses import JSONResponse
+
+    return JSONResponse(status_code=400, content=words.error_body(str(exc)))
+
+
+@app.exception_handler(OverflowError)
+async def _too_big(_request, _exc: OverflowError):
+    """A number too big for the database (an id past 2^63, say): the
+    asker's mistake, so 422, never a 500."""
+    from fastapi.responses import JSONResponse
+
+    return JSONResponse(status_code=422, content=words.error_body(words.keep("That number is too big.")))
+
+
+@app.exception_handler(StarletteHTTPException)
+async def _http_error(_request, exc: StarletteHTTPException):
+    """Errors in the language the page asked for, plus `kind`: "not_set_up"
+    when the English says a connection still needs setting up, so the page
+    can tell in any language (words.error_body)."""
+    from fastapi.responses import JSONResponse
+
+    body = words.error_body(exc.detail) if isinstance(exc.detail, str) else {"detail": exc.detail}
+    return JSONResponse(status_code=exc.status_code, content=body, headers=getattr(exc, "headers", None))
+
+
+def _is_asset(path: str) -> bool:
+    p = path.replace("\\", "/").strip("/")
+    return p.startswith("assets/") or "/assets/" in p
+
+
+class AssetGZip:
+    """Compress the page's own scripts and styles (the main script is about
+    400 KB, 120 KB compressed). Only /assets/: never /api/ answers or
+    index.html, which carry keys and other secrets (BREACH-style guessing)."""
+
+    def __init__(self, app):
+        from starlette.middleware.gzip import GZipMiddleware
+
+        self.app = app
+        self.gzip = GZipMiddleware(app, minimum_size=1024)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and _is_asset(scope.get("path", "")):
+            await self.gzip(scope, receive, send)
+        else:
+            await self.app(scope, receive, send)
+
 
 # Order: CORS added first means it ends up innermost in Starlette's
 # request chain (the last add wins outermost). We want auth innermost
@@ -126,9 +199,14 @@ if settings.dev_mode:
         allow_credentials=False,
         expose_headers=[],
     )
+app.add_middleware(AssetGZip)
 app.add_middleware(ApiKeyMiddleware)
+# Outside the sign-in check, so its refusals come in the page's language too.
+app.add_middleware(words.RequestLanguage)
 # Added last, so it runs outermost and also marks the 401s.
 app.add_middleware(SecurityHeadersMiddleware)
+# Outermost of all: strips the URL base so everything inside sees plain paths.
+app.add_middleware(urlbase.UrlBaseMiddleware)
 
 app.include_router(api_router, prefix="/api")
 
@@ -158,9 +236,26 @@ def _render_index_html(static_dir: Path) -> str:
     # reading the first, empty one, so with sign-in off and a key set every
     # API call failed.
     filled, n = _KEY_META.subn(tag, html, count=1)
-    if n:
-        return filled
-    return html.replace("</head>", tag + "</head>", 1)
+    html = filled if n else html.replace("</head>", tag + "</head>", 1)
+    return _apply_url_base(html)
+
+
+_BASE_TAG = re.compile(r'<base\s+href="[^"]*"\s*/?>')
+_URL_BASE_META = re.compile(r'<meta\s+name="bindarr-url-base"[^>]*>')
+
+
+def _apply_url_base(html: str) -> str:
+    """Point the page at the URL base: <base href> for the relative asset
+    links, and a meta tag the UI reads for its router, API and websocket."""
+    base = urlbase.current()
+    href = f'<base href="{base}/" />'
+    html = _BASE_TAG.sub(href, html, count=1) if _BASE_TAG.search(html) else html.replace(
+        "<head>", "<head>" + href, 1
+    )
+    meta = f'<meta name="bindarr-url-base" content="{base}" />'
+    if _URL_BASE_META.search(html):
+        return _URL_BASE_META.sub(meta, html, count=1)
+    return html.replace("</head>", meta + "</head>", 1)
 
 
 # index.html can carry the API key; browsers and proxies must not keep a copy.
@@ -204,8 +299,14 @@ class SpaStaticFiles(StaticFiles):
         )
         if served_index:
             return HTMLResponse(_render_index_html(Path(self.directory)), headers=_NO_STORE)
+        if _is_asset(path) and response.status_code == 200:
+            # Hashed names change with every build, so a copy never goes stale.
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         return response
 
+
+# The web app manifest; Python's table doesn't know the extension.
+mimetypes.add_type("application/manifest+json", ".webmanifest")
 
 # Serve the built frontend when present (Docker / prod builds drop it here).
 # In dev, the Vite server serves the UI on :5173 and proxies /api back here.
@@ -323,8 +424,8 @@ def _cmd_reset_auth(_args) -> int:
     """Recovery hatch — clear forms-auth state via the host shell.
 
     For the operator who set a password and then forgot it. Wipes
-    method/username/password_hash/session_secret in runtime_config,
-    which brings back the first-run screen to create a new account. The
+    method/username/password_hash/session_secret in runtime_config and
+    deletes every account (users table), which brings back the first-run screen to create a new account. The
     API key (if set) stays in place — that's a separate axis the operator
     may still want.
     """
@@ -346,6 +447,15 @@ def _cmd_reset_auth(_args) -> int:
     ):
         runtime_config.set_(key, "")
     runtime_config.set_(AUTH_DEFAULT_RC_KEY, "1")  # unset method = sign-in on
+    # Every account goes, so the first-run screen makes a new admin.
+    from . import db as _db
+    from .users import SYSTEM, record
+    from .models import User
+
+    with _db.SessionLocal() as session:
+        session.query(User).delete()
+        record(session, SYSTEM, "sign-in reset", None, "from the host (bindarr reset-auth)")
+        session.commit()
     print("Sign-in cleared. Open Bindarr to create a new account "
           "(restart it first if it's running).")
     return 0

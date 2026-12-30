@@ -41,7 +41,7 @@ from ..metadata.hardcover import HardcoverBusy
 from ..models import Book, Edition
 from .. import runtime_config
 from . import backup as _backup
-from . import intervals, loop_status, notifications
+from . import intervals, key_health, loop_status, notifications
 from .dates import parse_partial_date
 from .import_pipeline import measure_path
 
@@ -81,6 +81,15 @@ async def rescan_book(session: Session, book: Book, force: bool = False) -> bool
 
     try:
         candidate = await provider.get(book.foreign_id)
+    except key_health.KeyRefused as e:
+        # The site refused the key (said once, and on System > Status), or
+        # Bindarr didn't ask because it did: not "no answer".
+        (log.warning if e.fresh else log.debug)("rescan: %s", e)
+        return False
+    except httpx.HTTPError as e:
+        # An outside service being slow or down isn't our fault: one line.
+        log.warning("rescan: %s didn't answer for %s: %s", book.metadata_provider, book.foreign_id, _why(e))
+        return False
     except Exception:
         log.exception(
             "rescan: provider %s failed for %s", book.metadata_provider, book.foreign_id
@@ -88,6 +97,12 @@ async def rescan_book(session: Session, book: Book, force: bool = False) -> bool
         return False
 
     return candidate is not None and _fill(session, book, candidate, force)
+
+
+def _why(e: Exception) -> str:
+    """A short reason for an outside service's failure ("ReadTimeout")."""
+    text = str(e).strip()
+    return f"{e.__class__.__name__}: {text}" if text else e.__class__.__name__
 
 
 def _fill(session: Session, book: Book, candidate: BookCandidate, force: bool) -> bool:
@@ -245,10 +260,16 @@ async def _ask(provider, book_ids: list[int]) -> dict[int, BookCandidate]:
             found = {foreign_id: await provider.get(foreign_id) for foreign_id in theirs.values()}
     except HardcoverBusy as e:
         raise _TooMany(str(e)) from e
+    except key_health.KeyRefused as e:
+        raise _TooMany(str(e)) from e
     except httpx.HTTPStatusError as e:
         if e.response.status_code == 429:
             raise _TooMany("too many requests") from e
         log.warning("rescan: provider %s failed for %s: %s", provider.name, list(theirs.values()), e)
+        return {}
+    except httpx.HTTPError as e:
+        # A timeout or a dropped connection at the provider: one line, no traceback.
+        log.warning("rescan: %s didn't answer for %s: %s", provider.name, list(theirs.values()), _why(e))
         return {}
     except Exception:
         log.exception("rescan: provider %s failed for %s", provider.name, list(theirs.values()))
@@ -313,8 +334,11 @@ def maybe_emit_audit_alert() -> dict:
             .filter(Edition.file_path.isnot(None))
             .all()
         )
+        from . import library_folders
+        folder_state = library_folders.state(session)
         for edition in rows:
-            if not Path(edition.file_path).exists():
+            # A file in an offline library folder isn't missing.
+            if not folder_state.offline_path(edition.file_path) and not Path(edition.file_path).exists():
                 missing += 1
             by_path[edition.file_path] = by_path.get(edition.file_path, 0) + 1
     duplicate_paths = sum(1 for c in by_path.values() if c > 1)

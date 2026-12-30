@@ -38,6 +38,7 @@ from pathlib import Path
 from .. import db
 from ..models import Author, Book, Edition, MediaFormat
 from . import book_status
+from ..words import tr
 
 log = logging.getLogger(__name__)
 
@@ -74,7 +75,7 @@ class CalibreBook:
 def _connect(library_root: Path) -> sqlite3.Connection:
     db_path = library_root / "metadata.db"
     if not db_path.exists():
-        raise FileNotFoundError(f"metadata.db not found at {db_path}")
+        raise FileNotFoundError(tr("metadata.db not found at {path}", path=db_path))
     conn = sqlite3.connect(str(db_path))
     conn.row_factory = sqlite3.Row
     return conn

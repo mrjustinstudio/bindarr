@@ -10,6 +10,8 @@ class Settings(BaseSettings):
     data_dir: Path = Path("./data")
     host: str = "0.0.0.0"
     port: int = 8000
+    # Sub-path behind a reverse proxy, e.g. "/bindarr" (urlbase.py). Settings > Host wins.
+    url_base: str = ""
     # Addresses of reverse proxies whose X-Forwarded-For / -Proto headers
     # we believe (comma-separated, or "*" for any). Behind one, this is
     # what gives the sign-in limit the visitor's real address and marks

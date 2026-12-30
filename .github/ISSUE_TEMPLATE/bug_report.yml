@@ -29,7 +29,7 @@ body:
     attributes:
       label: Bindarr version
       description: "The bottom of the sidebar shows it, or use the image tag you run."
-      placeholder: "0.7.0"
+      placeholder: "0.8.0-beta.1"
     validations:
       required: true
   - type: input

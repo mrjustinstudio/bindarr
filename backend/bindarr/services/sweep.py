@@ -24,6 +24,9 @@ SAMPLE_TITLES_PER_NOTIFICATION = 5
 # and the manual Refresh-stale entry point. 7 days picks up the same
 # horizon the Authors/Series UI uses to color a row amber.
 STALE_AFTER = timedelta(days=7)
+# ComicVine allows about 200 calls an hour for each kind of request.
+COMICVINE = "comicvine"
+COMICVINE_PER_SWEEP = 100
 
 log = logging.getLogger(__name__)
 
@@ -44,7 +47,16 @@ async def sweep_once(stale_only: bool = False) -> dict:
                 or_(Series.last_refreshed_at.is_(None), Series.last_refreshed_at < cutoff)
             )
         author_ids = [a.id for a in author_q.all()]
-        series_ids = [s.id for s in series_q.all()]
+        # Oldest first; ComicVine runs capped per sweep so hundreds brought
+        # over at once (moving over from Mylar3 or Kapowarr) don't use up
+        # its hourly limit: the rest wait for the next sweep.
+        series_ids, comicvine = [], 0
+        for s in series_q.order_by(Series.last_refreshed_at.is_not(None), Series.last_refreshed_at).all():
+            if s.metadata_provider == COMICVINE:
+                comicvine += 1
+                if comicvine > COMICVINE_PER_SWEEP:
+                    continue
+            series_ids.append(s.id)
 
     total_added = 0
     total_linked = 0
@@ -52,6 +64,10 @@ async def sweep_once(stale_only: bool = False) -> dict:
     series_swept = 0
 
     for author_id in author_ids:
+        # A turn for the web pages between authors: when a provider fails
+        # at once (no network, DNS down) nothing else here waits, and
+        # 1,700 authors would otherwise hold the server for a minute.
+        await asyncio.sleep(0)
         try:
             with db.SessionLocal() as session:
                 author = session.get(Author, author_id)
@@ -71,6 +87,7 @@ async def sweep_once(stale_only: bool = False) -> dict:
             log.exception("discovery refresh failed for author %d", author_id)
 
     for series_id in series_ids:
+        await asyncio.sleep(0)
         try:
             with db.SessionLocal() as session:
                 series = session.get(Series, series_id)
@@ -108,7 +125,9 @@ async def discovery_loop() -> None:
                 await asyncio.sleep(intervals.get_interval("discovery"))
                 continue
             try:
-                result = await sweep_once()
+                from .grab_sweep import timers_paused
+
+                result = {"skipped": why} if (why := timers_paused()) else await sweep_once()
             except Exception as e:
                 log.exception("discovery sweep iteration crashed")
                 result = {"error": f"crash: {e}"}

@@ -7,6 +7,7 @@ import httpx
 
 from .base import Message, SettingField, is_on, setting
 from .push import TIMEOUT, _post
+from ..words import keep
 
 
 def _addresses(raw: str) -> list[str]:
@@ -16,14 +17,14 @@ def _addresses(raw: str) -> list[str]:
 class AppriseChannel:
     name = "apprise"
     label = "Apprise"
-    note = ("Needs an Apprise API server. Name a saved configuration key, or give Apprise URLs "
-            "(space or comma separated) for a one-off send.")
+    note = (keep("Needs an Apprise API server. Name a saved configuration key, or give Apprise URLs "
+            "(space or comma separated) for a one-off send."))
     FIELDS = (
-        SettingField(key="apprise_url", label="Apprise API URL", placeholder="http://localhost:8000"),
-        SettingField(key="apprise_config_key", label="Configuration key (optional)"),
-        SettingField(key="apprise_notify_urls", label="Apprise URLs (optional)", secret=True,
-                     help="Used when no configuration key is set. They often hold tokens, so they are write-only."),
-        SettingField(key="apprise_tags", label="Tags (optional)", help="Only saved services with these tags get it."),
+        SettingField(key="apprise_url", label=keep("Apprise API URL"), placeholder="http://localhost:8000"),
+        SettingField(key="apprise_config_key", label=keep("Configuration key (optional)")),
+        SettingField(key="apprise_notify_urls", label=keep("Apprise URLs (optional)"), secret=True,
+                     help=keep("Used when no configuration key is set. They often hold tokens, so they are write-only.")),
+        SettingField(key="apprise_tags", label=keep("Tags (optional)"), help=keep("Only saved services with these tags get it.")),
     )
 
     def __init__(self, url: str, config_key: str | None = None, notify_urls: str | None = None,
@@ -57,14 +58,14 @@ class AppriseChannel:
 class SignalChannel:
     name = "signal"
     label = "Signal"
-    note = "Needs signal-cli-rest-api with a registered or linked number."
+    note = keep("Needs signal-cli-rest-api with a registered or linked number.")
     FIELDS = (
-        SettingField(key="signal_url", label="signal-cli REST API URL", placeholder="http://localhost:8080"),
-        SettingField(key="signal_sender_number", label="Sender number", placeholder="+15551234567"),
-        SettingField(key="signal_recipients", label="Recipients",
-                     help="Numbers or group ids, comma-separated."),
-        SettingField(key="signal_username", label="Username (optional)", help="For a login in front of the API."),
-        SettingField(key="signal_password", label="Password (optional)", secret=True),
+        SettingField(key="signal_url", label=keep("signal-cli REST API URL"), placeholder="http://localhost:8080"),
+        SettingField(key="signal_sender_number", label=keep("Sender number"), placeholder="+15551234567"),
+        SettingField(key="signal_recipients", label=keep("Recipients"),
+                     help=keep("Numbers or group ids, comma-separated.")),
+        SettingField(key="signal_username", label=keep("Username (optional)"), help=keep("For a login in front of the API.")),
+        SettingField(key="signal_password", label=keep("Password (optional)"), secret=True),
     )
 
     def __init__(self, url: str, sender: str, recipients: list[str], username: str | None = None,
@@ -89,13 +90,13 @@ class SignalChannel:
 class MailgunChannel:
     name = "mailgun"
     label = "Mailgun"
-    note = "API key and sending domain from Mailgun. Tick EU region for a domain made in Mailgun's EU."
+    note = keep("API key and sending domain from Mailgun. Tick EU region for a domain made in Mailgun's EU.")
     FIELDS = (
-        SettingField(key="mailgun_api_key", label="API key", secret=True),
-        SettingField(key="mailgun_domain", label="Sending domain", placeholder="mg.example.com"),
-        SettingField(key="mailgun_from", label="From address", placeholder="Bindarr <bindarr@mg.example.com>"),
-        SettingField(key="mailgun_to", label="To address(es)", help="Comma-separated."),
-        SettingField(key="mailgun_eu_region", label="EU region", kind="bool"),
+        SettingField(key="mailgun_api_key", label=keep("API key"), secret=True),
+        SettingField(key="mailgun_domain", label=keep("Sending domain"), placeholder="mg.example.com"),
+        SettingField(key="mailgun_from", label=keep("From address"), placeholder="Bindarr <bindarr@mg.example.com>"),
+        SettingField(key="mailgun_to", label=keep("To address(es)"), help=keep("Comma-separated.")),
+        SettingField(key="mailgun_eu_region", label=keep("EU region"), kind="bool"),
     )
 
     def __init__(self, api_key: str, domain: str, from_addr: str, to_addr: str, eu: bool = False):
@@ -119,11 +120,11 @@ class MailgunChannel:
 class SendGridChannel:
     name = "sendgrid"
     label = "SendGrid"
-    note = "An API key with Mail Send permission, and a verified sender address."
+    note = keep("An API key with Mail Send permission, and a verified sender address.")
     FIELDS = (
-        SettingField(key="sendgrid_api_key", label="API key", secret=True),
-        SettingField(key="sendgrid_from", label="From address (verified sender)"),
-        SettingField(key="sendgrid_to", label="To address(es)", help="Comma-separated."),
+        SettingField(key="sendgrid_api_key", label=keep("API key"), secret=True),
+        SettingField(key="sendgrid_from", label=keep("From address (verified sender)")),
+        SettingField(key="sendgrid_to", label=keep("To address(es)"), help=keep("Comma-separated.")),
     )
 
     def __init__(self, api_key: str, from_addr: str, to_addr: str):

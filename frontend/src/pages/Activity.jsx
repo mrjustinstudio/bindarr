@@ -1,9 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { del, getJSON, postJSON } from '../api.js';
+import { del, getJSON, postJSON, withBase } from '../api.js';
+import { confirmAction, toast, toastError } from '../feedback.js';
 import { timeAgo } from '../format.js';
+import { Empty, ErrorCard, Loading } from '../components/states.jsx';
 import { useEvents } from '../useEvents.js';
 import { usePageTitle } from '../usePageTitle.js';
+import PageToolbar, { ToolbarAction } from '../components/PageToolbar.jsx';
+import { PackageCheck, RefreshCw } from 'lucide-react';
+import { N, labels, t, tp } from '../i18n.js';
 
 const REFRESH_MS = 5000;
 // Threshold for the "stuck" section. A grab that's been GRABBED or
@@ -12,13 +17,22 @@ const REFRESH_MS = 5000;
 // resolution windows are minutes-to-hours, not days.
 const STUCK_THRESHOLD_MS = 24 * 60 * 60 * 1000;
 
+// What a failed poll does. Before the first answer: the error card. After
+// it: keep the rows and toast once per outage (not every 5 seconds), and
+// never for "offline", which the connection banner already says.
+function pollFailure(state, error) {
+  if (!state.loaded) return { ...state, showError: true, toast: false };
+  if (error?.kind === 'offline' || state.toasted) return { ...state, showError: false, toast: false };
+  return { ...state, toasted: true, showError: false, toast: true };
+}
+
 export default function Activity() {
-  usePageTitle('Activity');
-  const [active, setActive] = useState([]);
-  const [imported, setImported] = useState([]);
-  const [failed, setFailed] = useState([]);
+  usePageTitle(t('Activity'));
+  // null until the first answer: placeholders, not "Nothing downloading".
+  const [lists, setLists] = useState(null); // { active, imported, failed }
+  const [loadError, setLoadError] = useState(null);
+  const poll = useRef({ loaded: false, toasted: false });
   const [client, setClient] = useState(null); // { url, label } of the active download client
-  const [error, setError] = useState(null);
   const [processing, setProcessing] = useState(false);
   // Active failure-bucket filter ('auth', 'timeout', etc., or null
   // for "all"). Set by clicking a chip in FailureSummary; the rendered
@@ -36,12 +50,14 @@ export default function Activity() {
         // the just-failed ones (which qBittorrent may still self-resolve).
         getJSON('/queue?status=failed&limit=20&order=oldest'),
       ]);
-      setActive(a);
-      setImported(i);
-      setFailed(f);
-      setError(null);
+      setLists({ active: a, imported: i, failed: f });
+      poll.current = { loaded: true, toasted: false };
+      setLoadError(null);
     } catch (e) {
-      setError(e.message);
+      const next = pollFailure(poll.current, e);
+      poll.current = { loaded: next.loaded, toasted: next.toasted };
+      if (next.showError) setLoadError(e);
+      if (next.toast) toastError(e);
     }
   }, []);
 
@@ -50,6 +66,11 @@ export default function Activity() {
     const handle = setInterval(load, REFRESH_MS);
     return () => clearInterval(handle);
   }, [load]);
+
+  function retryLoad() {
+    setLoadError(null);
+    load();
+  }
 
   // Real-time refresh: any event that changes the active/imported/
   // failed lists prompts an immediate reload. Polling keeps running
@@ -76,46 +97,85 @@ export default function Activity() {
   async function processNow() {
     setProcessing(true);
     try {
-      await postJSON('/queue/process', {});
+      const out = await postJSON('/queue/process', {});
+      if (out?.skipped) toast.info(t('No download client is set up yet.'));
+      else if (out?.error) toast.error(t('Couldn’t check the download client: {error}', { error: out.error }));
+      else toast(t('Checked {checked}, imported {imported}', { checked: out?.checked ?? 0, imported: out?.imported ?? 0 }));
       await load();
     } catch (e) {
-      setError(e.message);
+      toastError(e);
     } finally {
       setProcessing(false);
     }
   }
 
-  async function removeGrab(id) {
+  async function removeGrab(grab) {
+    const ok = await confirmAction({
+      title: t('Remove this download?'),
+      body: t('Bindarr stops tracking it and the book can be grabbed again. The download client keeps its files.'),
+      detail: grab.release_title || '',
+      action: t('Remove'),
+    });
+    if (!ok) return;
     try {
-      await del(`/queue/${id}`);
+      await del(`/queue/${grab.id}`);
+      toast(t('Removed'));
       await load();
     } catch (e) {
-      setError(e.message);
+      toastError(e);
     }
   }
 
+  async function retryGrab(id) {
+    try {
+      const out = await postJSON(`/queue/${id}/retry`, {});
+      if (out?.ok === false) toast.error(t('The import failed again. The reason is on its row.'));
+      else toast(t('Imported'));
+      await load();
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
+  if (loadError) {
+    return (
+      <div className="max-w-4xl">
+        <ErrorCard error={loadError} onRetry={retryLoad} title={t('Couldn’t load activity.')} />
+      </div>
+    );
+  }
+
+  if (lists === null) {
+    return (
+      <div className="space-y-8 max-w-4xl">
+        <Section title={t('Active')}><Loading shape="rows" count={3} label={t('Loading activity')} /></Section>
+        <Section title={t('Recently imported')}><Loading shape="rows" count={3} label={t('Loading imports')} /></Section>
+      </div>
+    );
+  }
+
+  const { active, imported, failed } = lists;
+
   return (
     <div className="space-y-8 max-w-4xl">
-      {error && (
-        <div className="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300">
-          {error}
-        </div>
-      )}
-
-      <Section
-        title={`Active (${active.length})`}
-        action={
-          <button
+      <PageToolbar
+        label={t('Queue actions')}
+        actions={<>
+          <ToolbarAction icon={RefreshCw} label={t('Refresh')} onClick={load} title={t('Read the queue again')} />
+          <ToolbarAction
+            icon={PackageCheck}
+            label={t('Process now')}
             onClick={processNow}
-            disabled={processing}
-            className="text-xs px-3 py-1 rounded-sm border border-zinc-300 text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
-          >
-            {processing ? 'Processing…' : 'Process now'}
-          </button>
-        }
-      >
+            busy={processing}
+            title={t('Import finished downloads now instead of waiting for the next check')}
+          />
+        </>}
+      />
+      <Section title={t('Active ({n})', { n: active.length })}>
         {active.length === 0 ? (
-          <Empty text="Nothing downloading." />
+          <Empty compact title={t('Nothing downloading.')} action={{ to: '/wanted', label: t('Go to Wanted') }}>
+            {t('Downloads show here with their progress once Bindarr grabs a wanted book.')}
+          </Empty>
         ) : (
           <div className="space-y-2">
             {active.map((g) => <ActiveRow key={g.id} grab={g} client={client} />)}
@@ -123,9 +183,11 @@ export default function Activity() {
         )}
       </Section>
 
-      <Section title={`Recently imported (${imported.length})`}>
+      <Section title={t('Recently imported ({n})', { n: imported.length })}>
         {imported.length === 0 ? (
-          <Empty text="No completed imports yet." />
+          <Empty compact title={t('No imports yet.')}>
+            {t('Finished downloads show here once they’re in your library.')}
+          </Empty>
         ) : (
           <div className="space-y-2">
             {imported.map((g) => <ImportedRow key={g.id} grab={g} />)}
@@ -133,91 +195,103 @@ export default function Activity() {
         )}
       </Section>
 
-      <StuckSection active={active} onRemove={removeGrab} onReload={load} setError={setError} />
+      <StuckSection active={active} onRemove={removeGrab} onReload={load} />
 
       <Section
-        title={`Failed (${failed.length})`}
-        subtitle={failed.length > 0 ? 'Oldest first — these are the actually-stuck ones' : null}
+        title={t('Failed ({n})', { n: failed.length })}
+        subtitle={failed.length > 0 ? t('Oldest first — these are the actually-stuck ones') : null}
       >
         {failed.length === 0 ? (
-          <Empty text="No failures." />
+          <Empty compact title={t('No failures.')} />
         ) : (
           <FailedList
             failed={failed}
             bucket={failureBucket}
             setBucket={setFailureBucket}
             onRemove={removeGrab}
-            onRetry={async (id) => {
-              try {
-                await postJSON(`/queue/${id}/retry`, {});
-                await load();
-              } catch (e) {
-                setError(e.message);
-              }
-            }}
+            onRetry={retryGrab}
           />
         )}
       </Section>
+    </div>
+  );
+}
 
-      <BlocklistSection setError={setError} />
+// Activity > Blocklist, its own page beside Queue and History (DESIGN-RULES
+// fix list B4: Queue / History / Blocklist).
+export function Blocklist() {
+  usePageTitle(t('Blocklist'));
+  return (
+    <div className="max-w-4xl">
+      <BlocklistSection />
     </div>
   );
 }
 
 // Sonarr/Radarr-style blocklist. Releases here are never
 // grabbed again for that book and format; removing one allows it again.
-function BlocklistSection({ setError }) {
-  const [rows, setRows] = useState([]);
-  const [open, setOpen] = useState(false);
+function BlocklistSection() {
+  const [rows, setRows] = useState(null);
+  const [loadError, setLoadError] = useState(null);
+  const poll = useRef({ loaded: false, toasted: false });
   const load = useCallback(async () => {
     try {
       setRows(await getJSON('/blocklist'));
+      poll.current = { loaded: true, toasted: false };
+      setLoadError(null);
     } catch (e) {
-      setError(e.message);
+      const next = pollFailure(poll.current, e);
+      poll.current = { loaded: next.loaded, toasted: next.toasted };
+      if (next.showError) setLoadError(e);
+      if (next.toast) toastError(e);
     }
-  }, [setError]);
+  }, []);
   useEffect(() => { load(); }, [load]);
   useEvents(['grab_failed'], () => { load(); });
 
-  async function remove(id) {
+  async function remove(r) {
+    const ok = await confirmAction({
+      title: t('Remove from the blocklist?'),
+      body: t('Bindarr may grab this release again for this book.'),
+      detail: r.release_title || '',
+      action: t('Remove'),
+    });
+    if (!ok) return;
     try {
-      await del(`/blocklist/${id}`);
+      await del(`/blocklist/${r.id}`);
+      toast(t('Removed from the blocklist'));
       await load();
     } catch (e) {
-      setError(e.message);
+      toastError(e);
     }
   }
 
   return (
     <Section
-      title={`Blocklist (${rows.length})`}
-      subtitle="Releases that failed; Bindarr picks another copy instead"
-      action={rows.length > 0 && (
-        <button
-          onClick={() => setOpen(!open)}
-          className="text-xs px-3 py-1 rounded-sm border border-zinc-300 text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
-        >
-          {open ? 'Hide' : 'Show'}
-        </button>
-      )}
+      title={rows ? t('Blocklist ({n})', { n: rows.length }) : t('Blocklist')}
+      subtitle={t('Releases that failed; Bindarr picks another copy instead')}
     >
-      {rows.length === 0 ? (
-        <Empty text="Nothing blocklisted." />
-      ) : open && (
+      {loadError ? (
+        <ErrorCard compact error={loadError} onRetry={() => { setLoadError(null); load(); }} title={t('Couldn’t load the blocklist.')} />
+      ) : rows === null ? (
+        <Loading shape="rows" count={2} label={t('Loading the blocklist')} />
+      ) : rows.length === 0 ? (
+        <Empty compact title={t('Nothing blocklisted.')} />
+      ) : (
         <div className="space-y-2">
           {rows.map((r) => (
             <div key={r.id} className="rounded-md border border-zinc-200 bg-white p-3 text-xs dark:border-zinc-800 dark:bg-zinc-900">
               <div className="flex items-baseline justify-between gap-3">
                 <Link to={`/books/${r.book_id}`} className="text-sm text-zinc-900 hover:underline dark:text-zinc-100 truncate">
-                  {r.book_title || `Book ${r.book_id}`}
+                  {r.book_title || t('Book {id}', { id: r.book_id })}
                   <span className="ml-2 text-xs text-zinc-500 dark:text-zinc-400">{r.format}</span>
                 </Link>
                 <button
-                  onClick={() => remove(r.id)}
-                  title="Allow this release to be grabbed again"
+                  onClick={() => remove(r)}
+                  title={t('Allow this release to be grabbed again')}
                   className="text-xs text-red-600 hover:underline dark:text-red-400 whitespace-nowrap"
                 >
-                  Remove
+                  {t('Remove')}
                 </button>
               </div>
               <div className="mt-1 text-zinc-500 dark:text-zinc-400 truncate" title={r.release_title}>
@@ -241,21 +315,13 @@ function Section({ title, subtitle, action, children }) {
             {title}
           </h2>
           {subtitle && (
-            <p className="text-xs text-zinc-400 dark:text-zinc-500 mt-0.5">{subtitle}</p>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">{subtitle}</p>
           )}
         </div>
         {action}
       </div>
       {children}
     </section>
-  );
-}
-
-function Empty({ text }) {
-  return (
-    <p className="rounded-md border border-dashed border-zinc-300 bg-white py-6 text-center text-sm text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900/50 dark:text-zinc-400">
-      {text}
-    </p>
   );
 }
 
@@ -293,7 +359,7 @@ function ActiveRow({ grab, client }) {
             />
           </div>
           <div className="mt-1 flex items-center justify-between gap-3 text-[11px] text-zinc-500 dark:text-zinc-400">
-            <span className="truncate">{telemetry || (pct != null ? '' : 'awaiting client info')}</span>
+            <span className="truncate">{telemetry || (pct != null ? '' : t('awaiting client info'))}</span>
             <div className="flex items-center gap-2 whitespace-nowrap">
               {client && (
                 <a
@@ -301,9 +367,9 @@ function ActiveRow({ grab, client }) {
                   target="_blank"
                   rel="noreferrer noopener"
                   className="text-teal-700 hover:underline dark:text-teal-400"
-                  title={`Open the ${client.label} Web UI`}
+                  title={t('Open the {client} Web UI', { client: client.label })}
                 >
-                  Open in {client.label} ↗
+                  {t('Open in {client} ↗', { client: client.label })}
                 </a>
               )}
               <span>{pct != null ? `${pct}%` : ''}</span>
@@ -330,14 +396,14 @@ export function formatSpeed(bytesPerSec) {
 
 export function formatEta(seconds) {
   if (seconds == null || seconds < 0) return null;
-  if (seconds < 60) return `${seconds}s left`;
+  if (seconds < 60) return t('{n}s left', { n: seconds });
   const m = Math.floor(seconds / 60);
-  if (m < 60) return `${m}m left`;
+  if (m < 60) return t('{n}m left', { n: m });
   const h = Math.floor(m / 60);
   const remM = m % 60;
-  if (h < 24) return remM ? `${h}h ${remM}m left` : `${h}h left`;
+  if (h < 24) return remM ? t('{h}h {m}m left', { h, m: remM }) : t('{n}h left', { n: h });
   const d = Math.floor(h / 24);
-  return `${d}d left`;
+  return t('{n}d left', { n: d });
 }
 
 function ImportedRow({ grab }) {
@@ -362,7 +428,7 @@ function BookTitle({ grab, small }) {
   // stuck, failed). Centralizing the linking keeps them consistent — link
   // when book_id is present, plain text when not (deleted books, edge
   // cases). truncate + min-w-0 inherits from the parent flex column.
-  const text = grab.book_title || 'Unknown book';
+  const text = grab.book_title || t('Unknown book');
   const cls = `${small ? 'text-sm' : ''} text-zinc-900 dark:text-zinc-100 truncate`;
   if (grab.book_id) {
     return (
@@ -378,7 +444,7 @@ function BookTitle({ grab, small }) {
   return <div className={cls} title={text}>{text}</div>;
 }
 
-function StuckSection({ active, onRemove, onReload, setError }) {
+function StuckSection({ active, onRemove, onReload }) {
   // Filters the live Active list to grabs older than the stuck threshold,
   // sorted oldest-first. Hidden entirely when no stuck grabs — most
   // libraries will never see this section, which is the point: when it
@@ -418,13 +484,21 @@ function StuckSection({ active, onRemove, onReload, setError }) {
 
   async function bulkRemove() {
     if (selected.size === 0) return;
+    const n = selected.size;
+    const ok = await confirmAction({
+      title: tp(n, 'Remove {n} stuck download?', 'Remove {n} stuck downloads?'),
+      body: t('Bindarr stops tracking them and auto-grab can try again. The download client keeps their files.'),
+      action: t('Remove {n}', { n }),
+    });
+    if (!ok) return;
     setBulkBusy(true);
     try {
-      await postJSON('/queue/bulk/delete', { grab_ids: [...selected] });
+      const out = await postJSON('/queue/bulk/delete', { grab_ids: [...selected] });
       setSelected(new Set());
+      toast(t('Removed {n}', { n: out?.deleted ?? n }));
       await onReload?.();
     } catch (e) {
-      setError?.(e.message);
+      toastError(e);
     } finally {
       setBulkBusy(false);
     }
@@ -432,25 +506,25 @@ function StuckSection({ active, onRemove, onReload, setError }) {
 
   return (
     <Section
-      title={`Stuck (${stuck.length})`}
-      subtitle="In-flight for over a day — the download client isn't resolving these. Remove to release the slot and let auto-grab try again."
+      title={t('Stuck ({n})', { n: stuck.length })}
+      subtitle={t("In-flight for over a day — the download client isn't resolving these. Remove to release the slot and let auto-grab try again.")}
     >
       {selected.size > 0 && (
         <div className="mb-2 rounded-md border border-amber-300 bg-amber-50/80 backdrop-blur-sm p-2 flex items-center gap-3 flex-wrap dark:border-amber-700/60 dark:bg-amber-950/60">
           <span className="text-sm text-amber-900 dark:text-amber-100">
-            {selected.size} selected
+            {t('{n} selected', { n: selected.size })}
           </span>
           <button
             onClick={() => setSelected(new Set(stuck.map((g) => g.id)))}
             className="text-xs text-amber-800 hover:text-amber-950 dark:text-amber-200 dark:hover:text-amber-50"
           >
-            Select all
+            {t('Select all')}
           </button>
           <button
             onClick={() => setSelected(new Set())}
             className="text-xs text-amber-800 hover:text-amber-950 dark:text-amber-200 dark:hover:text-amber-50"
           >
-            Clear
+            {t('Clear')}
           </button>
           <span className="flex-1" />
           <button
@@ -458,7 +532,7 @@ function StuckSection({ active, onRemove, onReload, setError }) {
             disabled={bulkBusy}
             className="text-xs px-3 py-1.5 rounded-sm bg-red-600 text-white hover:bg-red-700 disabled:opacity-50"
           >
-            {bulkBusy ? 'Removing…' : `Remove ${selected.size}`}
+            {bulkBusy ? t('Removing…') : t('Remove {n}', { n: selected.size })}
           </button>
         </div>
       )}
@@ -467,7 +541,7 @@ function StuckSection({ active, onRemove, onReload, setError }) {
           <StuckRow
             key={g.id}
             grab={g}
-            onRemove={() => onRemove(g.id)}
+            onRemove={() => onRemove(g)}
             selected={selected.has(g.id)}
             onToggleSelect={() => toggleSelected(g.id)}
           />
@@ -491,7 +565,7 @@ function StuckRow({ grab, onRemove, selected, onToggleSelect }) {
           <label className="tap-area self-start mt-2">
             <input
               type="checkbox"
-              aria-label="Select this stuck grab"
+              aria-label={t('Select this stuck grab')}
               checked={selected}
               onChange={onToggleSelect}
               className="accent-amber-600 dark:accent-amber-400"
@@ -507,7 +581,7 @@ function StuckRow({ grab, onRemove, selected, onToggleSelect }) {
             {age && (
               <span
                 className={`text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded-sm whitespace-nowrap ${age.className}`}
-                title={`Started at ${new Date(grab.created_at).toLocaleString()}`}
+                title={t('Started at {time}', { time: new Date(grab.created_at).toLocaleString() })}
               >
                 {age.label}
               </span>
@@ -526,7 +600,7 @@ function StuckRow({ grab, onRemove, selected, onToggleSelect }) {
             onClick={onRemove}
             className="text-xs px-2 py-1 rounded-sm border border-zinc-300 text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
           >
-            Remove
+            {t('Remove')}
           </button>
         </div>
       </div>
@@ -545,16 +619,18 @@ function FailedList({ failed, bucket, setBucket, onRemove, onRetry }) {
     <div className="space-y-3">
       <FailureSummary failed={failed} bucket={bucket} setBucket={setBucket} />
       {visible.length === 0 ? (
-        <p className="text-sm text-zinc-500 dark:text-zinc-400">
-          No failures in the {ERROR_CATEGORY_LABEL[bucket]} bucket.
-        </p>
+        <Empty
+          compact
+          title={t('No failures match the {cause} filter.', { cause: ERROR_CATEGORY_LABEL[bucket] })}
+          action={{ label: t('Clear the filter'), onClick: () => setBucket(null) }}
+        />
       ) : (
         <div className="space-y-2">
           {visible.map((g) => (
             <FailedRow
               key={g.id}
               grab={g}
-              onRemove={() => onRemove(g.id)}
+              onRemove={() => onRemove(g)}
               onRetry={() => onRetry(g.id)}
             />
           ))}
@@ -584,13 +660,13 @@ function FailureSummary({ failed, bucket, setBucket }) {
   return (
     <div className="rounded-md border border-zinc-200 bg-zinc-50/60 p-2 dark:border-zinc-800 dark:bg-zinc-900/50">
       <div className="text-xs text-zinc-500 dark:text-zinc-400 mb-1.5 flex items-center gap-2">
-        <span>By cause</span>
+        <span>{t('By cause')}</span>
         {bucket && (
           <button
             onClick={() => setBucket(null)}
             className="text-zinc-500 hover:text-zinc-900 underline dark:text-zinc-400 dark:hover:text-zinc-100"
           >
-            clear filter
+            {t('Clear filter')}
           </button>
         )}
       </div>
@@ -602,7 +678,7 @@ function FailureSummary({ failed, bucket, setBucket }) {
               key={cat}
               onClick={() => setBucket(active ? null : cat)}
               className={`text-[11px] px-2 py-0.5 rounded-sm transition ${ERROR_CATEGORY_CLS[cat] || ERROR_CATEGORY_CLS.other} ${active ? 'ring-2 ring-offset-1 ring-zinc-500 dark:ring-zinc-400 dark:ring-offset-zinc-950' : 'hover:opacity-80'}`}
-              title={`${ERROR_CATEGORY_HELP[cat]}\nClick to filter`}
+              title={`${ERROR_CATEGORY_HELP[cat]}\n${t('Click to filter')}`}
             >
               <span className="tabular-nums">{count}</span> {ERROR_CATEGORY_LABEL[cat]}
             </button>
@@ -613,25 +689,25 @@ function FailureSummary({ failed, bucket, setBucket }) {
   );
 }
 
-const ERROR_CATEGORY_LABEL = {
-  auth: 'auth (401/403)',
-  timeout: 'timeout',
-  network: 'network',
-  not_found: 'release missing',
-  download_client: 'download client',
-  pipeline: 'import pipeline',
-  other: 'other',
-};
+const ERROR_CATEGORY_LABEL = labels({
+  auth: N('auth (401/403)'),
+  timeout: N('timeout'),
+  network: N('network'),
+  not_found: N('release missing'),
+  download_client: N('download client'),
+  pipeline: N('import pipeline'),
+  other: N('other'),
+});
 
-const ERROR_CATEGORY_HELP = {
-  auth: 'Indexer or download client rejected credentials — check API keys / login',
-  timeout: 'Provider response timed out — usually transient',
-  network: 'Connection refused / DNS / TLS — check the integration is reachable',
-  not_found: 'Release URL or magnet returned 404 — gone from indexer',
-  download_client: 'The download client (qBittorrent, SABnzbd, ...) rejected or lost the download',
-  pipeline: 'Import pipeline failure (file move/copy/permissions)',
-  other: 'Errors that didn\'t match a known pattern',
-};
+const ERROR_CATEGORY_HELP = labels({
+  auth: N('Indexer or download client rejected credentials — check API keys / login'),
+  timeout: N('Provider response timed out — usually transient'),
+  network: N('Connection refused / DNS / TLS — check the integration is reachable'),
+  not_found: N('Release URL or magnet returned 404 — gone from indexer'),
+  download_client: N('The download client (qBittorrent, SABnzbd, ...) rejected or lost the download'),
+  pipeline: N('Import pipeline failure (file move/copy/permissions)'),
+  other: N('Errors that didn\'t match a known pattern'),
+});
 
 const ERROR_CATEGORY_CLS = {
   auth: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-200',
@@ -682,7 +758,7 @@ function FailedRow({ grab, onRemove, onRetry }) {
             {age && (
               <span
                 className={`text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded-sm whitespace-nowrap ${age.className}`}
-                title={`Failed at ${new Date(grab.created_at).toLocaleString()}`}
+                title={t('Failed at {time}', { time: new Date(grab.created_at).toLocaleString() })}
               >
                 {age.label}
               </span>
@@ -697,16 +773,16 @@ function FailedRow({ grab, onRemove, onRetry }) {
           <button
             onClick={onRetry}
             disabled={!canRetry}
-            title={canRetry ? 'Re-attempt import via the download client' : 'No info_hash — use Manual import'}
+            title={canRetry ? t('Re-attempt import via the download client') : t('No info_hash — use Manual import')}
             className="text-xs px-2 py-1 rounded-sm border border-teal-600 text-teal-700 hover:bg-teal-50 disabled:opacity-40 disabled:cursor-not-allowed dark:border-teal-400 dark:text-teal-400 dark:hover:bg-teal-950"
           >
-            Retry
+            {t('Retry')}
           </button>
           <button
             onClick={onRemove}
             className="text-xs px-2 py-1 rounded-sm border border-zinc-300 text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
           >
-            Remove
+            {t('Remove')}
           </button>
         </div>
       </div>
@@ -722,10 +798,10 @@ function ageBadge(iso) {
   if (Number.isNaN(ms) || ms < 0) return null;
   const s = Math.floor(ms / 1000);
   let label;
-  if (s < 60) label = 'just now';
-  else if (s < 3600) label = `${Math.floor(s / 60)}m`;
-  else if (s < 86400) label = `${Math.floor(s / 3600)}h`;
-  else label = `${Math.floor(s / 86400)}d`;
+  if (s < 60) label = t('just now');
+  else if (s < 3600) label = t('{n}m', { n: Math.floor(s / 60) });
+  else if (s < 86400) label = t('{n}h', { n: Math.floor(s / 3600) });
+  else label = t('{n}d', { n: Math.floor(s / 86400) });
   let className = 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300';
   if (s >= 7 * 86400) {
     className = 'bg-red-200 text-red-800 dark:bg-red-900/60 dark:text-red-200';
@@ -737,36 +813,36 @@ function ageBadge(iso) {
 
 function Cover({ url, small }) {
   const cls = small ? 'w-8 h-12' : 'w-12 h-16';
-  if (url) return <img src={url} alt="" className={`${cls} object-cover rounded-xs shrink-0`} />;
+  if (url) return <img src={withBase(url)} alt="" className={`${cls} object-cover rounded-xs shrink-0`} />;
   return <div className={`${cls} bg-zinc-100 dark:bg-zinc-800 rounded-xs shrink-0`} />;
 }
 
 function describeState(grab) {
-  if (grab.status === 'importing') return 'Importing…';
-  if (!grab.client_state) return 'Awaiting client';
+  if (grab.status === 'importing') return t('Importing…');
+  if (!grab.client_state) return t('Awaiting client');
   // qBittorrent state strings → friendly labels
   const map = {
-    downloading: 'Downloading',
-    stalledDL: 'Stalled',
-    pausedDL: 'Paused',
-    stoppedDL: 'Stopped',
-    queuedDL: 'Queued',
-    metaDL: 'Fetching metadata',
-    checkingDL: 'Checking',
-    forcedDL: 'Downloading',
-    uploading: 'Seeding',
-    stalledUP: 'Seeding (stalled)',
-    pausedUP: 'Complete (paused)',
-    stoppedUP: 'Complete (stopped)',
-    queuedUP: 'Seeding (queued)',
-    checkingUP: 'Checking',
-    forcedUP: 'Seeding',
-    error: 'Error',
-    moving: 'Moving',
-    allocating: 'Allocating',
+    downloading: t('Downloading'),
+    stalledDL: t('Stalled'),
+    pausedDL: t('Paused'),
+    stoppedDL: t('Stopped'),
+    queuedDL: t('Queued'),
+    metaDL: t('Fetching metadata'),
+    checkingDL: t('Checking'),
+    forcedDL: t('Downloading'),
+    uploading: t('Seeding'),
+    stalledUP: t('Seeding (stalled)'),
+    pausedUP: t('Complete (paused)'),
+    stoppedUP: t('Complete (stopped)'),
+    queuedUP: t('Seeding (queued)'),
+    checkingUP: t('Checking'),
+    forcedUP: t('Seeding'),
+    error: t('Error'),
+    moving: t('Moving'),
+    allocating: t('Allocating'),
     // Usenet clients and blackhole folders
-    completed: 'Complete',
-    processing: 'Unpacking',
+    completed: t('Complete'),
+    processing: t('Unpacking'),
   };
   return map[grab.client_state] || grab.client_state;
 }

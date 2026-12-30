@@ -8,22 +8,28 @@ from sqlalchemy.orm import Session
 
 from ..db import get_session
 from ..models import Author, Book, Edition
+from ..services import author_monitor
 from ..services.discovery import refresh_author_books
 from ..services.quality import QualityProfile, set_override
 from . import _library
 from ._library import BookOut
+from ..services import library_folders
+
 
 router = APIRouter()
 
 
 class AuthorOut(BaseModel):
     id: int
+    library_folder_id: int | None = None
     name: str
     monitored: bool
     book_count: int
     size_bytes: int = 0
     last_refreshed_at: datetime | None = None
     last_refresh_added: int | None = None
+    # "all" | "future" | "missing" | "none" (services/author_monitor.py)
+    monitor_option: str | None = None
 
     model_config = {"from_attributes": True}
 
@@ -31,9 +37,19 @@ class AuthorOut(BaseModel):
 class AuthorIn(BaseModel):
     name: str
     monitored: bool = False
+    # all | future | missing | none; wins over `monitored` when given.
+    monitor: str | None = None
+
+
+class MonitorIn(BaseModel):
+    option: str
 
 
 class AuthorUpdate(BaseModel):
+    # Several library folders: where this author's new files go (None or 0
+    # clears the choice; services/library_folders.target_for).
+    library_folder_id: int | None = None
+
     name: str | None = None
     monitored: bool | None = None
 
@@ -41,12 +57,14 @@ class AuthorUpdate(BaseModel):
 def _to_out(author: Author, book_count: int, size_bytes: int = 0) -> AuthorOut:
     return AuthorOut(
         id=author.id,
+        library_folder_id=author.library_folder_id,
         name=author.name,
         monitored=author.monitored,
         book_count=book_count,
         size_bytes=size_bytes,
         last_refreshed_at=author.last_refreshed_at,
         last_refresh_added=author.last_refresh_added,
+        monitor_option=author_monitor.option_of(author),
     )
 
 
@@ -123,6 +141,12 @@ def list_authors(session: Session = Depends(get_session)) -> list[AuthorOut]:
 def create_author(payload: AuthorIn, session: Session = Depends(get_session)) -> AuthorOut:
     author = Author(name=payload.name, monitored=payload.monitored)
     session.add(author)
+    if payload.monitor:
+        session.flush()
+        try:
+            author_monitor.apply(session, author, payload.monitor)
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
     session.commit()
     session.refresh(author)
     return _to_out(author, 0, 0)
@@ -148,6 +172,7 @@ def update_author(
     if author is None:
         raise HTTPException(status_code=404, detail="author not found")
     data = payload.model_dump(exclude_unset=True)
+    library_folders.set_choice(session, author, data)
     if "name" in data and data["name"]:
         author.name = data["name"]
     if "monitored" in data:
@@ -158,6 +183,25 @@ def update_author(
         session.query(func.count(Book.id)).filter(Book.author_id == author_id).scalar()
         or 0
     )
+    return _to_out(author, count, _size_for_author(session, author_id))
+
+
+@router.post("/{author_id}/monitor", response_model=AuthorOut)
+def set_monitor_option(
+    author_id: int, payload: MonitorIn, session: Session = Depends(get_session)
+) -> AuthorOut:
+    """Monitor all / future / missing / no books of this author (and set the
+    rule for books discovery finds later)."""
+    author = session.get(Author, author_id)
+    if author is None:
+        raise HTTPException(status_code=404, detail="author not found")
+    try:
+        author_monitor.apply(session, author, payload.option)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    session.commit()
+    session.refresh(author)
+    count = session.query(func.count(Book.id)).filter(Book.author_id == author_id).scalar() or 0
     return _to_out(author, count, _size_for_author(session, author_id))
 
 
@@ -214,7 +258,7 @@ def set_author_quality_override(
     The override applies to every book authored by this author unless
     a series override exists (series wins). DELETE to remove.
     """
-    if format_kind not in {"ebook", "audiobook", "comic", "magazine"}:
+    if format_kind not in {"ebook", "audiobook", "comic", "magazine", "manga"}:
         raise HTTPException(status_code=400, detail="unknown format_kind")
     author = session.get(Author, author_id)
     if author is None:

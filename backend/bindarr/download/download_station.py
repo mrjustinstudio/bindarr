@@ -22,6 +22,7 @@ from typing import Any
 import httpx
 
 from .base import DownloadClientUnavailable, DownloadJob, SettingField, http_error, setting
+from ..words import keep
 
 URL_KEY = "download_station_url"
 USER_KEY = "download_station_username"
@@ -29,14 +30,14 @@ PASS_KEY = "download_station_password"
 DEST_KEY = "download_station_destination"
 
 FIELDS = (
-    SettingField(key=URL_KEY, label="Synology URL", placeholder="http://192.168.1.10:5000"),
-    SettingField(key=USER_KEY, label="Username", help="A DSM account allowed to use Download Station, without two-step sign-in."),
-    SettingField(key=PASS_KEY, label="Password", secret=True),
+    SettingField(key=URL_KEY, label=keep("Synology URL"), placeholder="http://192.168.1.10:5000"),
+    SettingField(key=USER_KEY, label=keep("Username"), help=keep("A DSM account allowed to use Download Station, without two-step sign-in.")),
+    SettingField(key=PASS_KEY, label=keep("Password"), secret=True),
     SettingField(
         key=DEST_KEY,
-        label="Destination folder (optional)",
+        label=keep("Destination folder (optional)"),
         placeholder="downloads/bindarr",
-        help="A shared folder path without the volume, e.g. downloads/bindarr. Only tasks in it are listed.",
+        help=keep("A shared folder path without the volume, e.g. downloads/bindarr. Only tasks in it are listed."),
     ),
 )
 
@@ -71,8 +72,8 @@ class DownloadStationClient:
     protocol = "torrent"
     fields = FIELDS
     note = (
-        "Bindarr reads finished downloads at /<shared folder>/<name>, so mount that share into "
-        "Bindarr at the same path. Removing a download leaves its files on the NAS."
+        keep("Bindarr reads finished downloads at /<shared folder>/<name>, so mount that share into "
+        "Bindarr at the same path. Removing a download leaves its files on the NAS.")
     )
 
     @staticmethod

@@ -15,6 +15,9 @@ EBOOK_CATEGORIES = [7000, 7020]
 AUDIOBOOK_CATEGORIES = [3030, 3000]
 COMIC_CATEGORIES = [7030]
 MAGAZINE_CATEGORIES = [7010]
+# Manga: Prowlarr files Nyaa's "Literature" and most manga trackers under
+# Books/Comics or Books; releases are then matched by the manga's name.
+MANGA_CATEGORIES = [7030, 7000]
 
 
 def categories_for(format_kind: str) -> list[int]:
@@ -24,6 +27,8 @@ def categories_for(format_kind: str) -> list[int]:
         return COMIC_CATEGORIES
     if format_kind == "magazine":
         return MAGAZINE_CATEGORIES
+    if format_kind == "manga":
+        return MANGA_CATEGORIES
     return EBOOK_CATEGORIES
 
 
@@ -32,6 +37,7 @@ __all__ = [
     "COMIC_CATEGORIES",
     "EBOOK_CATEGORIES",
     "MAGAZINE_CATEGORIES",
+    "MANGA_CATEGORIES",
     "ProwlarrIndexer",
     "ProwlarrUnavailable",
     "Release",

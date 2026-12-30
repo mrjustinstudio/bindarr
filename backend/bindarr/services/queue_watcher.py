@@ -19,7 +19,7 @@ from ..db import SessionLocal
 from ..download import DownloadClientUnavailable, get_active_client
 from ..models import Edition, Grab, GrabStatus
 from . import intervals, loop_status
-from . import download_care, library_refresh
+from . import download_care, library_refresh, path_mappings
 from .import_pipeline import import_grab
 
 log = logging.getLogger(__name__)
@@ -62,7 +62,8 @@ async def poll_once() -> dict:
         return {"checked": 0, "imported": 0, "skipped": "download client not configured"}
 
     try:
-        torrents = await client.list(category=MANAGED_CATEGORY)
+        # Paths as Bindarr sees them (Settings > Download clients > Remote path mappings).
+        torrents = path_mappings.localize_jobs(await client.list(category=MANAGED_CATEGORY))
     except Exception as e:
         log.warning("queue watcher: %s list failed: %s", client.name, e)
         return {"checked": 0, "imported": 0, "error": str(e)}
@@ -123,8 +124,23 @@ async def watcher_loop() -> None:
     log.info("queue watcher started (current interval=%ds)", intervals.get_interval("watcher"))
     try:
         while True:
+            # The daily backup rides on this short loop (the rescan loop can
+            # be set to a week). No-op when off or taken in the last 24 h.
+            try:
+                from . import backup
+
+                await asyncio.to_thread(backup.maybe_run_auto_backup)
+            except Exception:
+                log.exception("queue watcher: scheduled backup check failed")
+            # Likewise the daily update check (quiet when offline or off).
+            try:
+                from . import update_check
+
+                await update_check.check()
+            except Exception:
+                log.exception("queue watcher: update check failed")
             if loop_status.is_paused("watcher"):
-                # Operator paused via Settings → Schedules. Honor the
+                # Operator paused via System → Tasks. Honor the
                 # interval sleep so we re-check the pause flag on the
                 # normal cadence; don't record a result (paused is a
                 # state, not an iteration outcome).

@@ -10,6 +10,8 @@ from .. import runtime_config
 from ..db import get_session
 from ..models import NotificationLog
 from ..services.notifications import BUILTIN_CHANNELS, _builtin_senders, _send_discord, _send_webhook, test_channel
+from ..words import tr
+from .download_clients import shown_field
 
 router = APIRouter()
 
@@ -55,9 +57,12 @@ def _result(send_coro, label: str):
         try:
             await send_coro
         except httpx.HTTPStatusError as e:
-            return {"ok": False, "error": f"{label} returned {e.response.status_code}"}
+            return {
+                "ok": False,
+                "error": tr("{client} returned {status}", client=label, status=e.response.status_code),
+            }
         except httpx.HTTPError as e:
-            return {"ok": False, "error": f"Connection failed: {e}"}
+            return {"ok": False, "error": tr("Connection failed: {reason}", reason=str(e))}
         return {"ok": True}
     return run()
 
@@ -67,7 +72,7 @@ async def test_discord() -> dict:
     """Send a test embed to the configured Discord webhook."""
     url = runtime_config.get_with_fallback("discord_webhook_url")
     if not url:
-        return {"ok": False, "error": "Discord webhook URL not configured"}
+        return {"ok": False, "error": tr("Discord webhook URL not configured")}
     return await _result(_send_discord(url, "test", {}), "Discord")
 
 
@@ -80,7 +85,7 @@ async def test_webhook() -> dict:
     """
     url = runtime_config.get_with_fallback("notify_webhook_url")
     if not url:
-        return {"ok": False, "error": "Webhook URL not configured"}
+        return {"ok": False, "error": tr("Webhook URL not configured")}
     return await _result(_send_webhook(url, "test", {}), "Webhook")
 
 
@@ -100,8 +105,8 @@ def list_channels() -> list[dict]:
             "name": cls.name,
             "label": cls.label,
             "configured": cls.name in set_up,
-            "fields": [f.model_dump() for f in cls.FIELDS],
-            "note": cls.note,
+            "fields": [shown_field(f) for f in cls.FIELDS],
+            "note": tr(cls.note) if cls.note else "",
         }
         for cls in extra.CHANNEL_CLASSES
     ]
@@ -112,5 +117,5 @@ def list_channels() -> list[dict]:
 async def test_any_channel(name: str) -> dict:
     """Send a test notification through one channel (any of /channels)."""
     if name not in BUILTIN_CHANNELS and name not in extra.CHANNELS:
-        raise HTTPException(404, f"Unknown notification channel: {name}")
+        raise HTTPException(404, tr("Unknown notification channel: {name}", name=name))
     return await test_channel(name)

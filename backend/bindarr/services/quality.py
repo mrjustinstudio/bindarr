@@ -35,12 +35,14 @@ ALL_EBOOK_FORMATS = ["epub", "kepub", "mobi", "azw3", "azw", "pdf"]
 ALL_AUDIOBOOK_FORMATS = ["m4b", "flac", "mp3", "opus", "ogg", "aac", "m4a"]
 ALL_COMIC_FORMATS = ["cbz", "cbr", "cb7", "pdf"]
 ALL_MAGAZINE_FORMATS = ["pdf", "epub", "cbz", "cbr"]
+ALL_MANGA_FORMATS = ["cbz", "cbr", "cb7", "epub", "pdf"]
 
 ALL_FORMATS: dict[str, list[str]] = {
     "ebook": ALL_EBOOK_FORMATS,
     "audiobook": ALL_AUDIOBOOK_FORMATS,
     "comic": ALL_COMIC_FORMATS,
     "magazine": ALL_MAGAZINE_FORMATS,
+    "manga": ALL_MANGA_FORMATS,
 }
 
 
@@ -145,11 +147,18 @@ DEFAULT_MAGAZINE_PROFILE = QualityProfile(
     min_size_mb=1.0,
     max_size_mb=500.0,
 )
+# Manga packs ("v01-v100") run to tens of gigabytes.
+DEFAULT_MANGA_PROFILE = QualityProfile(
+    format_order=list(ALL_MANGA_FORMATS),
+    min_size_mb=1.0,
+    max_size_mb=100000.0,
+)
 DEFAULTS: dict[str, QualityProfile] = {
     "ebook": DEFAULT_EBOOK_PROFILE,
     "audiobook": DEFAULT_AUDIOBOOK_PROFILE,
     "comic": DEFAULT_COMIC_PROFILE,
     "magazine": DEFAULT_MAGAZINE_PROFILE,
+    "manga": DEFAULT_MANGA_PROFILE,
 }
 
 

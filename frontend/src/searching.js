@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
+import { N, t } from './i18n.js';
 
 // Said once a search has run this long, so a slow one doesn't look stuck.
 export const SLOW_MS = 8000;
-export const SLOW_WORDS = 'Still looking. Some searches take a little longer.';
+// Marked with N(): show it with t(SLOW_WORDS).
+export const SLOW_WORDS = N('Still looking. Some searches take a little longer.');
 
 // How long a search shows at least, so even an instant answer is noticed.
 export const SHOW_MS = 400;
@@ -16,8 +18,8 @@ export function onceShown(began, done) {
 }
 
 // Both name the search, so nobody wonders which one they belong to.
-export const searchingFor = (words) => `Searching for “${words}”…`;
-export const nothingFor = (words) => `Nothing found for “${words}”`;
+export const searchingFor = (words) => t('Searching for “{words}”…', { words });
+export const nothingFor = (words) => t('Nothing found for “{words}”', { words });
 
 // True once the search named by `searching` has run for 8 seconds. Give each
 // search its own value (what was asked for); null means nothing is running.

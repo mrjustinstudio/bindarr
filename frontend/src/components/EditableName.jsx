@@ -1,4 +1,7 @@
 import { useEffect, useState } from 'react';
+import { useIsAdmin } from '../me.js';
+import { Pencil } from 'lucide-react';
+import { t } from '../i18n.js';
 
 /**
  * Click pencil → swap heading for input; Save commits via the caller's
@@ -9,6 +12,7 @@ import { useEffect, useState } from 'react';
  * PATCH endpoints accept name updates but had no UI surface.
  */
 export default function EditableName({ value, onSave }) {
+  const admin = useIsAdmin();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(value);
   const [saving, setSaving] = useState(false);
@@ -39,6 +43,15 @@ export default function EditableName({ value, onSave }) {
     }
   }
 
+  // Users see the plain name: renaming is an admin action.
+  if (!admin) {
+    return (
+      <h1 className="text-2xl font-semibold text-zinc-900 dark:text-zinc-100">
+        {value}
+      </h1>
+    );
+  }
+
   if (!editing) {
     return (
       <div className="flex items-center gap-2 group">
@@ -47,8 +60,8 @@ export default function EditableName({ value, onSave }) {
         </h1>
         <button
           onClick={() => setEditing(true)}
-          title="Rename"
-          className="p-1 rounded-sm text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 opacity-0 group-hover:opacity-100 transition"
+          title={t('Rename')}
+          className="p-1 rounded-sm text-zinc-500 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 opacity-0 group-hover:opacity-100 transition"
         >
           <PencilIcon />
         </button>
@@ -74,14 +87,14 @@ export default function EditableName({ value, onSave }) {
           disabled={saving || !draft.trim() || draft.trim() === value}
           className="text-xs px-2 py-1 rounded-sm bg-teal-600 text-white hover:bg-teal-700 disabled:opacity-40 dark:bg-teal-500 dark:hover:bg-teal-400 dark:text-zinc-950"
         >
-          {saving ? 'Saving…' : 'Save'}
+          {saving ? t('Saving…') : t('Save')}
         </button>
         <button
           onClick={() => { setEditing(false); setDraft(value); setSaveError(null); }}
           disabled={saving}
           className="text-xs px-2 py-1 rounded-sm border border-zinc-300 text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
         >
-          Cancel
+          {t('Cancel')}
         </button>
       </div>
       {saveError && (
@@ -92,10 +105,5 @@ export default function EditableName({ value, onSave }) {
 }
 
 function PencilIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M12 20h9" />
-      <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4z" />
-    </svg>
-  );
+  return <Pencil size={14} aria-hidden="true" />;
 }

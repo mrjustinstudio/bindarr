@@ -1,44 +1,78 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { getJSON } from '../api.js';
-import { formatBytes } from '../format.js';
+import { toastError } from '../feedback.js';
+import { Bone, ErrorCard, Loading } from '../components/states.jsx';
+import { formatBytes, formatUntil } from '../format.js';
 import { useEvents } from '../useEvents.js';
 import { usePageTitle } from '../usePageTitle.js';
 import RecentActivity from '../components/RecentActivity.jsx';
+import { Check, Pause, X } from 'lucide-react';
+import { N, labels, t, tp } from '../i18n.js';
 
-const FORMAT_LABELS = {
-  ebook: 'eBooks',
-  audiobook: 'Audiobooks',
-  comic: 'Comics',
-  magazine: 'Magazines',
-};
+const FORMAT_LABELS = labels({
+  ebook: N('eBooks'),
+  audiobook: N('Audiobooks'),
+  comic: N('Comics'),
+  magazine: N('Magazines'),
+  manga: N('Manga'),
+});
 
 const FORMAT_PATHS = {
   ebook: '/ebooks',
   audiobook: '/audiobooks',
   comic: '/comics',
   magazine: '/magazines',
+  manga: '/manga',
 };
 
+// The checks the health card always runs, in its order: one "Checking…"
+// row each until the answer lands.
+const HEALTH_CHECKS = [
+  { key: 'prowlarr', label: N('Prowlarr (indexer)') },
+  { key: 'download_client', label: N('Download client') },
+  { key: 'db_write', label: N('Database') },
+  { key: 'disk_space', label: N('Library disk space') },
+];
+
+// A probe's raw error ("Connection failed: [Errno 111] ...", "HTTP 502")
+// as a plain sentence; the raw text goes under Show details.
+function healthSentence(name, error) {
+  const e = (error || '').toLowerCase();
+  if (!e) return t('{name} isn’t answering.', { name });
+  if (/authentication|401|403|api key|unauthori/.test(e)) return t('{name} refused the sign-in. Check its API key or password in Settings.', { name });
+  if (/connection|refused|timed out|timeout|resolve|dns|ssl|tls|unreachable|http \d{3}/.test(e)) {
+    return t('Can’t reach {name}. Check its address in Settings and that it’s running.', { name });
+  }
+  return null; // already a readable sentence: show it as is
+}
+
 export default function Dashboard() {
-  usePageTitle('Dashboard');
+  usePageTitle(t('Dashboard'));
   const [stats, setStats] = useState(null);
+  const [statsError, setStatsError] = useState(null);
+  const statsLoaded = useRef(false);
   const [health, setHealth] = useState(null);
+  const [healthError, setHealthError] = useState(null);
   const [healthCheckedAt, setHealthCheckedAt] = useState(null);
   const [healthRefreshing, setHealthRefreshing] = useState(false);
-  const [error, setError] = useState(null);
+  const healthLoaded = useRef(false);
 
   // Each health probe hits the configured integration live, so a manual
   // refresh shows the current state rather than the cached one. Stamps
   // the checked-at timestamp on success so the card can show "checked
-  // X ago" — useful right after fixing config in Settings.
+  // X ago" — useful right after fixing config in Settings. A failed
+  // refresh keeps the last answer and says so in a toast.
   async function refreshHealth() {
     setHealthRefreshing(true);
+    setHealthError(null);
     try {
       setHealth(await getJSON('/system/health'));
       setHealthCheckedAt(Date.now());
-    } catch {
-      /* card stays on its prior state — silent like the initial load */
+      healthLoaded.current = true;
+    } catch (e) {
+      if (healthLoaded.current) toastError(e);
+      else setHealthError(e);
     } finally {
       setHealthRefreshing(false);
     }
@@ -46,8 +80,15 @@ export default function Dashboard() {
 
   const refreshStats = useCallback(() => {
     getJSON('/system/stats')
-      .then(setStats)
-      .catch((e) => setError(e.message));
+      .then((s) => {
+        setStats(s);
+        statsLoaded.current = true;
+        setStatsError(null);
+      })
+      .catch((e) => {
+        if (!statsLoaded.current) setStatsError(e);
+        else if (e?.kind !== 'offline') toastError(e);
+      });
   }, []);
 
   useEffect(() => {
@@ -63,48 +104,69 @@ export default function Dashboard() {
     () => { refreshStats(); },
   );
 
-  if (error) return <p className="text-sm text-red-600 dark:text-red-400">{error}</p>;
-  if (!stats) return <p className="text-sm text-zinc-500 dark:text-zinc-400">Loading…</p>;
+  const healthCard = (
+    <SystemHealth
+      health={health}
+      error={healthError}
+      checkedAt={healthCheckedAt}
+      refreshing={healthRefreshing}
+      onRefresh={refreshHealth}
+    />
+  );
+
+  if (statsError || !stats) {
+    return (
+      <div className="space-y-8">
+        <section>
+          <SectionTitle>{t('Library')}</SectionTitle>
+          {statsError ? (
+            <ErrorCard
+              error={statsError}
+              onRetry={() => { setStatsError(null); refreshStats(); }}
+              title={t('Couldn’t load the library numbers.')}
+            />
+          ) : (
+            <Loading shape="tiles" count={5} label={t('Loading the library numbers')} />
+          )}
+        </section>
+        {healthCard}
+        <RecentActivity limit={7} title={t('Recent library activity')} showEmpty />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-8">
       <section>
         <div className="flex items-baseline justify-between mb-3">
           <h2 className="text-sm font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-            Library
+            {t('Library')}
           </h2>
           <Link
             to="/breakdowns"
             className="text-xs text-teal-700 hover:text-teal-600 dark:text-teal-400 dark:hover:text-teal-300"
           >
-            See breakdowns →
+            {t('See breakdowns →')}
           </Link>
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-          <StatCard label="Total" value={stats.totals.books} />
-          <StatCard label="Downloaded" value={stats.status.downloaded || 0} accent={stats.status.downloaded > 0} />
-          <StatCard label="Downloading" value={stats.status.downloading || 0} />
-          <StatCard label="Wanted" value={stats.status.wanted || 0} link="/wanted" />
+          <StatCard label={t('Total')} value={stats.totals.books} />
+          <StatCard label={t('Downloaded')} value={stats.status.downloaded || 0} accent={stats.status.downloaded > 0} />
+          <StatCard label={t('Downloading')} value={stats.status.downloading || 0} />
+          <StatCard label={t('Wanted')} value={stats.status.wanted || 0} link="/wanted" />
           <StatCard
-            label="On disk"
+            label={t('On disk')}
             value={formatBytes(stats.library_size_bytes || 0)}
             link="/breakdowns"
           />
         </div>
       </section>
 
-      {health && (
-        <SystemHealth
-          health={health}
-          checkedAt={healthCheckedAt}
-          refreshing={healthRefreshing}
-          onRefresh={refreshHealth}
-        />
-      )}
+      {healthCard}
 
       <section>
         <h2 className="text-sm font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-3">
-          By format
+          {t('By format')}
         </h2>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           {Object.entries(stats.formats).map(([kind, data]) => (
@@ -113,24 +175,24 @@ export default function Dashboard() {
         </div>
       </section>
 
-      <RecentActivity limit={7} title="Recent library activity" />
+      <RecentActivity limit={7} title={t('Recent library activity')} showEmpty />
 
       <section>
         <h2 className="text-sm font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-3">
-          Activity
+          {t('Activity')}
         </h2>
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-          <StatCard label="Monitored books" value={stats.totals.monitored_books} />
-          <StatCard label="Monitored authors" value={stats.totals.monitored_authors} link="/authors" />
-          <StatCard label="Monitored series" value={stats.totals.monitored_series} link="/series" />
+          <StatCard label={t('Monitored books')} value={stats.totals.monitored_books} />
+          <StatCard label={t('Monitored authors')} value={stats.totals.monitored_authors} link="/authors" />
+          <StatCard label={t('Monitored series')} value={stats.totals.monitored_series} link="/series" />
           <StatCard
-            label="Active grabs"
+            label={t('Active grabs')}
             value={stats.grabs.active}
             link="/activity"
             accent={stats.grabs.active > 0}
           />
           <StatCard
-            label="Imported last 7d"
+            label={t('Imported last 7d')}
             value={stats.grabs.imported_last_7d}
             accent={stats.grabs.imported_last_7d > 0}
           />
@@ -138,12 +200,20 @@ export default function Dashboard() {
         {stats.grabs.failed > 0 && (
           <p className="mt-3 text-xs">
             <Link to="/activity" className="text-red-600 dark:text-red-400 hover:underline">
-              {stats.grabs.failed} failed grab{stats.grabs.failed === 1 ? '' : 's'} need attention →
+              {tp(stats.grabs.failed, '{n} failed grab needs attention →', '{n} failed grabs need attention →')}
             </Link>
           </p>
         )}
       </section>
     </div>
+  );
+}
+
+function SectionTitle({ children }) {
+  return (
+    <h2 className="text-sm font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-3">
+      {children}
+    </h2>
   );
 }
 
@@ -166,109 +236,176 @@ function StatCard({ label, value, link, accent }) {
   return inner;
 }
 
-function SystemHealth({ health, checkedAt, refreshing, onRefresh }) {
-  // Compact row of integration pills — operator-glance "is auto-grab
-  // healthy?" Configured + ok renders teal; configured + error renders
-  // red with the error inline so the operator can act without bouncing
-  // to Settings to run a manual test. Not-configured stays neutral
-  // since absence is a valid state for fresh installs.
+function SystemHealth({ health, error, checkedAt, refreshing, onRefresh }) {
+  // Compact row per check — operator-glance "is auto-grab healthy?"
+  // Shown at once: a "Checking…" row per check until the answer lands.
+  // Configured + ok is teal; configured + failing is red with a plain
+  // sentence (technical text under Show details); not set up is grey
+  // with a Set up link, since absence is a valid state for fresh installs.
+  const client = health && (health.download_client || health.qbittorrent);
   return (
     <section>
       <div className="flex items-baseline justify-between gap-3 mb-3">
         <h2 className="text-sm font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-          System health
+          {t('System health')}
         </h2>
         <div className="flex items-center gap-3 text-xs text-zinc-500 dark:text-zinc-400">
           {checkedAt && (
-            <span>Checked {relativeTime(checkedAt)}</span>
+            <span>{t('Checked {when}', { when: relativeTime(checkedAt) })}</span>
           )}
           <button
             onClick={onRefresh}
             disabled={refreshing}
             className="text-teal-700 hover:text-teal-600 disabled:opacity-50 dark:text-teal-400 dark:hover:text-teal-300"
-            title="Re-probe each integration now"
+            title={t('Check each connection again now')}
           >
-            {refreshing ? 'Checking…' : 'Refresh'}
+            {refreshing ? t('Checking…') : t('Refresh')}
           </button>
         </div>
       </div>
       <div className="rounded-lg border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900 space-y-2">
-        <HealthRow label="Prowlarr (indexer)" probe={health.prowlarr} settingsHash="connections" />
-        <HealthRow
-          label={`${(health.download_client || health.qbittorrent)?.label || 'Download client'} (download client)`}
-          probe={health.download_client || health.qbittorrent}
-          settingsHash="connections"
-        />
-        {health.db_write && (
-          <HealthRow
-            label="Database write probe"
-            probe={{
-              configured: true,
-              ok: health.db_write.ok,
-              error: health.db_write.error,
-            }}
-          />
-        )}
-        {health.disk_space && (
-          <HealthRow
-            label="Library disk space"
-            probe={{
-              configured: true,
-              ok: health.disk_space.ok && !health.disk_space.low_space,
-              error: health.disk_space.low_space
-                ? `Free space below 1 GB (${formatBytes(health.disk_space.free_bytes)} free)`
-                : health.disk_space.error,
-              version: health.disk_space.ok && !health.disk_space.low_space
-                ? `${formatBytes(health.disk_space.free_bytes)} free`
-                : undefined,
-            }}
-          />
+        {error && !health ? (
+          <ErrorCard compact error={error} onRetry={onRefresh} title={t('Couldn’t run the health checks.')} />
+        ) : !health ? (
+          HEALTH_CHECKS.map((c) => <CheckingRow key={c.key} label={t(c.label)} />)
+        ) : (
+          <>
+            <HealthRow label={t('Prowlarr (indexer)')} name="Prowlarr" probe={health.prowlarr} to="/settings/indexers" />
+            <HealthRow
+              label={t('{name} (download client)', { name: client?.label || t('Download client') })}
+              name={client?.label || t('the download client')}
+              probe={client || { configured: false }}
+              to="/settings/download-clients"
+            />
+            {health.db_write && (
+              <HealthRow
+                label={t('Database')}
+                to="/system/status"
+                probe={{
+                  configured: true,
+                  ok: health.db_write.ok,
+                  error: health.db_write.error,
+                }}
+                plain={t('Bindarr can’t save to its database. Check the data folder isn’t full or read-only.')}
+              />
+            )}
+            {health.disk_space && (
+              <HealthRow
+                label={t('Library disk space')}
+                to="/settings/folders"
+                probe={{
+                  configured: true,
+                  ok: health.disk_space.ok && !health.disk_space.low_space,
+                  error: health.disk_space.low_space
+                    ? t('Less than 1 GB free ({size} left)', { size: formatBytes(health.disk_space.free_bytes) })
+                    : health.disk_space.error,
+                  version: health.disk_space.ok && !health.disk_space.low_space
+                    ? t('{size} free', { size: formatBytes(health.disk_space.free_bytes) })
+                    : undefined,
+                }}
+                plain={health.disk_space.low_space ? null : t('Bindarr can’t read the library folder’s disk.')}
+              />
+            )}
+            {(health.indexers?.paused || []).map((ix) => (
+              <HealthRow
+                key={ix.name}
+                label={t('Indexer {name}', { name: ix.name })}
+                to="/settings/indexers"
+                probe={{
+                  configured: true,
+                  ok: false,
+                  paused: true,
+                  error: tp(ix.failures, 'Paused until {when} · {n} refusal in a row', 'Paused until {when} · {n} refusals in a row', { when: formatUntil(ix.paused_until) }),
+                }}
+                title={ix.last_error || ''}
+              />
+            ))}
+          </>
         )}
       </div>
     </section>
   );
 }
 
-function relativeTime(then) {
-  const ms = Date.now() - then;
-  if (ms < 0 || Number.isNaN(ms)) return 'just now';
-  const s = Math.floor(ms / 1000);
-  if (s < 5) return 'just now';
-  if (s < 60) return `${s}s ago`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ago`;
-  const h = Math.floor(m / 60);
-  return `${h}h ago`;
+function CheckingRow({ label }) {
+  return (
+    <div className="flex items-center gap-3 flex-wrap" role="status">
+      <span className="text-sm text-zinc-700 dark:text-zinc-300 flex-1 min-w-0 truncate">{label}</span>
+      <span className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+        <Bone className="h-4 w-20" />
+        {t('Checking…')}
+      </span>
+    </div>
+  );
 }
 
-function HealthRow({ label, probe }) {
+function relativeTime(then) {
+  const ms = Date.now() - then;
+  if (ms < 0 || Number.isNaN(ms)) return t('just now');
+  const s = Math.floor(ms / 1000);
+  if (s < 5) return t('just now');
+  if (s < 60) return t('{s}s ago', { s });
+  const m = Math.floor(s / 60);
+  if (m < 60) return t('{m}m ago', { m });
+  const h = Math.floor(m / 60);
+  return t('{h}h ago', { h });
+}
+
+function HealthRow({ label, name, probe, title, plain, to = '/settings' }) {
   let pillCls;
   let pillText;
+  let PillIcon = null;
+  let sentence = null;
+  let details = '';
   if (!probe.configured) {
     pillCls = 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400';
-    pillText = 'Not configured';
+    pillText = t('Not set up');
   } else if (probe.ok) {
     pillCls = 'bg-teal-100 text-teal-800 dark:bg-teal-900/50 dark:text-teal-300';
-    pillText = `✓ Connected${probe.version ? ` · ${probe.version}` : ''}`;
+    PillIcon = Check;
+    pillText = probe.version ? t('Connected · {version}', { version: probe.version }) : t('Connected');
+  } else if (probe.paused) {
+    pillCls = 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300';
+    PillIcon = Pause;
+    pillText = probe.error;
   } else {
     pillCls = 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300';
-    pillText = `✗ ${probe.error || 'Error'}`;
+    PillIcon = X;
+    pillText = t('Problem');
+    // A plain sentence; the raw probe text only under Show details.
+    const said = plain !== undefined ? plain : healthSentence(name || label, probe.error);
+    sentence = said || probe.error || t('{name} isn’t working.', { name: name || label });
+    details = said && probe.error ? probe.error : '';
   }
   return (
-    <div className="flex items-center gap-3 flex-wrap">
-      <span className="text-sm text-zinc-700 dark:text-zinc-300 flex-1 min-w-0 truncate">
-        {label}
-      </span>
-      <span className={`text-xs px-2 py-0.5 rounded-sm ${pillCls}`}>
-        {pillText}
-      </span>
-      {!probe.ok && (
-        <Link
-          to="/settings/connections"
-          className="text-xs text-teal-700 hover:text-teal-600 dark:text-teal-400 dark:hover:text-teal-300"
-        >
-          {probe.configured ? 'Fix →' : 'Set up →'}
-        </Link>
+    <div>
+      <div className="flex items-center gap-3 flex-wrap">
+        <span className="text-sm text-zinc-700 dark:text-zinc-300 flex-1 min-w-0 truncate">
+          {label}
+        </span>
+        <span className={`inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-sm ${pillCls}`} title={title || undefined}>
+          {PillIcon && <PillIcon size={12} aria-hidden="true" className="shrink-0" />}
+          {pillText}
+        </span>
+        {!probe.ok && (
+          <Link
+            to={to}
+            className="text-xs text-teal-700 hover:text-teal-600 dark:text-teal-400 dark:hover:text-teal-300"
+          >
+            {probe.paused ? t('See →') : probe.configured ? t('Fix →') : t('Set up →')}
+          </Link>
+        )}
+      </div>
+      {sentence && (
+        <div className="mt-1 text-xs">
+          <p className="text-red-700 dark:text-red-300">{sentence}</p>
+          {details && (
+            <details className="mt-0.5">
+              <summary className="cursor-pointer select-none text-zinc-500 dark:text-zinc-400">{t('Show details')}</summary>
+              <pre className="mt-1 whitespace-pre-wrap break-words font-mono text-zinc-600 dark:text-zinc-400">{details}</pre>
+            </details>
+          )}
+        </div>
       )}
     </div>
   );
@@ -288,12 +425,12 @@ function FormatCard({ kind, data }) {
           {data.have}
         </span>
         <span className="text-xs text-zinc-500 dark:text-zinc-400">
-          have / {data.wanted} wanted
+          {t('have / {wanted} wanted', { wanted: data.wanted })}
         </span>
       </div>
       {data.size_bytes > 0 && (
         <div className="mt-1 text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
-          {formatBytes(data.size_bytes)} on disk
+          {t('{size} on disk', { size: formatBytes(data.size_bytes) })}
         </div>
       )}
     </Link>

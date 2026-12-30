@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { postJSON } from '../api.js';
+import { t } from '../i18n.js';
 
 // Single-operator login form. Renders when /api/auth/status reports
 // `method=forms` and `logged_in=false`. With `setup` (a new install, no
@@ -26,7 +27,7 @@ export default function Login({ onLoggedIn, setup = false }) {
     e.preventDefault();
     if (busy) return;
     if (setup && password !== confirm) {
-      setError("The passwords don't match.");
+      setError(t("The passwords don't match."));
       return;
     }
     setBusy(true);
@@ -35,7 +36,7 @@ export default function Login({ onLoggedIn, setup = false }) {
       await postJSON(setup ? '/auth/setup' : '/auth/login', { username, password });
       onLoggedIn?.();
     } catch (e) {
-      setError(e.message || 'Login failed');
+      setError(e.message || t('Login failed'));
       setBusy(false);
     }
   }
@@ -49,12 +50,12 @@ export default function Login({ onLoggedIn, setup = false }) {
         <header className="text-center">
           <h1 className="text-lg font-semibold text-teal-700 dark:text-teal-300">Bindarr</h1>
           <p className="text-sm text-zinc-500 dark:text-zinc-400">
-            {setup ? 'Create your admin account to get started' : 'Sign in to continue'}
+            {setup ? t('Create your admin account to get started') : t('Sign in to continue')}
           </p>
         </header>
 
         <label className="block">
-          <span className="block text-sm text-zinc-700 dark:text-zinc-300 mb-1">Username</span>
+          <span className="block text-sm text-zinc-700 dark:text-zinc-300 mb-1">{t('Username')}</span>
           <input
             type="text"
             value={username}
@@ -67,7 +68,7 @@ export default function Login({ onLoggedIn, setup = false }) {
         </label>
 
         <label className="block">
-          <span className="block text-sm text-zinc-700 dark:text-zinc-300 mb-1">Password</span>
+          <span className="block text-sm text-zinc-700 dark:text-zinc-300 mb-1">{t('Password')}</span>
           <input
             type="password"
             value={password}
@@ -81,7 +82,7 @@ export default function Login({ onLoggedIn, setup = false }) {
 
         {setup && (
           <label className="block">
-            <span className="block text-sm text-zinc-700 dark:text-zinc-300 mb-1">Confirm password</span>
+            <span className="block text-sm text-zinc-700 dark:text-zinc-300 mb-1">{t('Confirm password')}</span>
             <input
               type="password"
               value={confirm}
@@ -93,7 +94,7 @@ export default function Login({ onLoggedIn, setup = false }) {
             />
           </label>
         )}
-        {setup && <p className="text-xs text-zinc-500 dark:text-zinc-400 -mt-2">At least 8 characters.</p>}
+        {setup && <p className="text-xs text-zinc-500 dark:text-zinc-400 -mt-2">{t('At least {count} characters.', { count: 8 })}</p>}
 
         {error && (
           <p className="text-sm text-red-600 dark:text-red-400" role="alert">
@@ -106,16 +107,16 @@ export default function Login({ onLoggedIn, setup = false }) {
           disabled={busy || !username || !password || (setup && !confirm)}
           className="w-full py-2 rounded-md bg-teal-600 text-white font-medium hover:bg-teal-700 disabled:opacity-50 disabled:cursor-not-allowed dark:bg-teal-500 dark:hover:bg-teal-400 dark:text-zinc-950"
         >
-          {setup ? (busy ? 'Creating…' : 'Create account') : busy ? 'Signing in…' : 'Sign in'}
+          {setup ? (busy ? t('Creating…') : t('Create account')) : busy ? t('Signing in…') : t('Sign in')}
         </button>
 
         {setup ? (
           <p className="text-xs text-center text-zinc-500 dark:text-zinc-400">
-            You can turn sign-in off later in Settings, Security.
+            {t('You can turn sign-in off later in Settings, Security.')}
           </p>
         ) : (
         <p className="text-xs text-center text-zinc-500 dark:text-zinc-400">
-          Forgot the password? Run <code className="font-mono">bindarr reset-auth</code> from the host.
+          {t('Forgot the password? Run {command} from the host.', { command: <code className="font-mono">bindarr reset-auth</code> })}
         </p>
         )}
       </form>

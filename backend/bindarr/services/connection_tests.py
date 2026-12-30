@@ -18,6 +18,7 @@ from datetime import datetime
 from typing import Any
 
 from .. import runtime_config
+from ..words import english, tr
 
 log = logging.getLogger(__name__)
 
@@ -35,8 +36,10 @@ def record_test(name: str, result: dict[str, Any]) -> dict[str, Any]:
     logged and swallowed (the test result itself is still correct).
     """
     enriched = {**result, "tested_at": datetime.now().replace(microsecond=0).isoformat()}
+    # Stored in English (the reply keeps the page's language).
+    stored = {k: english(v) if isinstance(v, str) else v for k, v in enriched.items()}
     try:
-        runtime_config.set_(_key(name), json.dumps(enriched))
+        runtime_config.set_(_key(name), json.dumps(stored))
     except Exception:
         log.exception("connection_tests: failed to persist %s result", name)
     return enriched
@@ -51,8 +54,9 @@ def get_all() -> dict[str, dict[str, Any]]:
     """
     out: dict[str, dict[str, Any]] = {}
     from ..download import CLIENTS
+    from .key_health import SITES
 
-    for name in ("prowlarr", *CLIENTS):
+    for name in ("prowlarr", *CLIENTS, *SITES):
         raw = runtime_config.get(_key(name))
         if not raw:
             continue
@@ -60,4 +64,8 @@ def get_all() -> dict[str, dict[str, Any]]:
             out[name] = json.loads(raw)
         except json.JSONDecodeError:
             log.warning("connection_tests: corrupt entry for %s, ignoring", name)
+            continue
+        if isinstance(out[name], dict) and isinstance(out[name].get("error"), str):
+            # Kept in English; fixed words come back in the page's language.
+            out[name]["error"] = tr(out[name]["error"])
     return out

@@ -1,14 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { getJSON } from '../api.js';
 import { timeAgo } from '../format.js';
+import { Empty, ErrorCard, Loading } from './states.jsx';
+import { N, labels, t } from '../i18n.js';
 
-const STATUS_LABELS = {
-  grabbed: 'Grabbed',
-  importing: 'Importing',
-  imported: 'Imported',
-  failed: 'Failed',
-};
+const STATUS_LABELS = labels({
+  grabbed: N('Grabbed'),
+  importing: N('Importing'),
+  imported: N('Imported'),
+  failed: N('Failed'),
+});
 const STATUS_CLS = {
   grabbed: 'text-zinc-700 bg-zinc-100 dark:text-zinc-200 dark:bg-zinc-800',
   importing: 'text-zinc-700 bg-zinc-100 dark:text-zinc-200 dark:bg-zinc-800',
@@ -18,16 +20,22 @@ const STATUS_CLS = {
 
 /**
  * Last-N grab events scoped to a single book, author, or series.
- * Hidden when the scope has no history yet so we don't render an
- * empty section.
+ * On a detail page (showEmpty off) the section is hidden until there's
+ * history, so a new book doesn't carry an empty box. The Dashboard sets
+ * showEmpty: placeholders while loading and an empty state after.
+ * A failed load shows a small error card with Try again either way.
  *
  * Props:
  *   bookId / authorId / seriesId — exactly one drives the /api/history filter
  *   limit                        — defaults to 10
  *   title                        — section heading
+ *   showEmpty                    — always show the section
  */
-export default function RecentActivity({ bookId, authorId, seriesId, limit = 10, title = 'Recent activity' }) {
+export default function RecentActivity({ bookId, authorId, seriesId, limit = 10, title, showEmpty = false }) {
+  if (title === undefined) title = t('Recent activity');
   const [rows, setRows] = useState(null);
+  const [loadError, setLoadError] = useState(null);
+  const [attempt, setAttempt] = useState(0);
 
   const params = new URLSearchParams({ limit: String(limit) });
   if (bookId != null) params.set('book_id', String(bookId));
@@ -47,12 +55,48 @@ export default function RecentActivity({ bookId, authorId, seriesId, limit = 10,
   useEffect(() => {
     let cancelled = false;
     getJSON(`/history?${qs}`)
-      .then((data) => { if (!cancelled) setRows(data); })
-      .catch(() => { if (!cancelled) setRows([]); });
+      .then((data) => {
+        if (cancelled) return;
+        setRows(data);
+        setLoadError(null);
+      })
+      // A failed reload keeps the rows; only a first load shows the card.
+      .catch((e) => { if (!cancelled) setLoadError(e); });
     return () => { cancelled = true; };
-  }, [qs]);
+  }, [qs, attempt]);
 
-  if (!rows || rows.length === 0) return null;
+  const retry = useCallback(() => {
+    setLoadError(null);
+    setAttempt((n) => n + 1);
+  }, []);
+
+  if (loadError && !rows) {
+    return (
+      <section>
+        <Heading title={title} />
+        <ErrorCard compact error={loadError} onRetry={retry} title={t('Couldn’t load recent activity.')} />
+      </section>
+    );
+  }
+  if (!showEmpty && (!rows || rows.length === 0)) return null;
+  if (!rows) {
+    return (
+      <section>
+        <Heading title={title} />
+        <Loading shape="rows" count={3} label={t('Loading recent activity')} />
+      </section>
+    );
+  }
+  if (rows.length === 0) {
+    return (
+      <section>
+        <Heading title={title} />
+        <Empty compact title={t('Nothing grabbed yet.')} action={{ to: '/wanted', label: t('Go to Wanted') }}>
+          {t('Grabs and imports show here as Bindarr finds wanted books.')}
+        </Empty>
+      </section>
+    );
+  }
 
   return (
     <section>
@@ -63,15 +107,23 @@ export default function RecentActivity({ bookId, authorId, seriesId, limit = 10,
         <Link
           to={`/history?${historyParams.toString()}`}
           className="text-xs text-zinc-500 hover:text-teal-700 dark:text-zinc-400 dark:hover:text-teal-300"
-          title="View full History (scope preserved)"
+          title={t('View full History (scope preserved)')}
         >
-          View all →
+          {t('View all →')}
         </Link>
       </div>
       <div className="space-y-1.5">
         {rows.map((r) => <ActivityRow key={r.id} row={r} />)}
       </div>
     </section>
+  );
+}
+
+function Heading({ title }) {
+  return (
+    <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+      {title}
+    </h2>
   );
 }
 
@@ -86,7 +138,7 @@ function ActivityRow({ row }) {
             className="text-sm text-zinc-900 dark:text-zinc-100 truncate hover:text-teal-700 dark:hover:text-teal-300"
             title={row.book_title || '?'}
           >
-            {row.book_title || 'Unknown book'}
+            {row.book_title || t('Unknown book')}
           </Link>
           <span className={`text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded-sm ${STATUS_CLS[row.status] || ''}`}>
             {STATUS_LABELS[row.status] || row.status}

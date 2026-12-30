@@ -56,7 +56,7 @@ def test_run_backup_prunes_to_keep_count(tmp_path):
     out = backup_svc.run_backup()
     # 5 pre-existing + 1 fresh = 6, keep 3 → pruned 3.
     assert out["pruned"] == 3
-    remaining = sorted(p.name for p in backup_dir.iterdir())
+    remaining = sorted(p.name for p in backup_dir.iterdir() if p.suffix == ".db")
     # The fresh one + the two newest pre-seeded survive.
     assert len(remaining) == 3
     assert any(p.startswith("bindarr-backup-") for p in remaining)
@@ -192,3 +192,71 @@ def test_api_restore_stages_pending(tmp_path):
         pending = tmp_path / "bindarr.db.restore-pending"
         assert pending.exists()
         assert pending.read_bytes()[:16] == b"SQLite format 3\x00"
+
+
+# ---- version, reasons, restore safety --------------------------------------
+
+
+def test_backup_records_version_and_reason(tmp_path):
+    from bindarr import __version__
+
+    out = backup_svc.run_backup()
+    assert out["version"] == __version__ and out["reason"] == "manual"
+    row = backup_svc.list_backups()[0]
+    assert row["version"] == __version__ and row["reason"] == "manual"
+
+
+def test_two_backups_in_one_second_both_kept_and_ordered(tmp_path):
+    a = backup_svc.run_backup()
+    b = backup_svc.run_backup()
+    assert a["filename"] != b["filename"]
+    names = [r["filename"] for r in backup_svc.list_backups()]
+    assert names[0] == b["filename"]  # newest first
+
+
+def test_a_real_database_is_copied_consistently(tmp_path):
+    import sqlite3
+
+    live = tmp_path / "bindarr.db"
+    live.unlink()
+    con = sqlite3.connect(live)
+    con.execute("PRAGMA journal_mode=WAL")
+    con.execute("CREATE TABLE t (x)")
+    con.execute("INSERT INTO t VALUES (42)")
+    con.commit()  # still in the WAL, not the main file
+    out = backup_svc.run_backup()
+    con.close()
+    copy = sqlite3.connect(tmp_path / "backups" / out["filename"])
+    assert copy.execute("SELECT x FROM t").fetchone() == (42,)
+    copy.close()
+
+
+def test_delete_removes_the_sidecar(tmp_path):
+    out = backup_svc.run_backup()
+    with TestClient(app) as c:
+        c.delete(f"/api/system/db/backups/{out['filename']}")
+    assert list((tmp_path / "backups").iterdir()) == []
+
+
+def test_restoring_takes_a_fresh_backup_first(tmp_path):
+    with TestClient(app) as c:
+        run = c.post("/api/system/db/backups/run").json()
+        body = c.post(f"/api/system/db/backups/{run['filename']}/restore").json()
+        assert body["backup_before"] and body["backup_before"] != run["filename"]
+        rows = c.get("/api/system/db/backups").json()
+        reasons = {r["filename"]: r["reason"] for r in rows["backups"]}
+        assert reasons[body["backup_before"]] == "before-restore"
+        assert rows["restore_pending"] is True
+
+        up = c.post(
+            "/api/system/db/restore",
+            files={"file": ("b.db", b"SQLite format 3\x00" + b"y" * 32)},
+        ).json()
+        assert up["staged"] is True and up["backup_before"]
+
+
+def test_scheduled_backup_is_labelled(tmp_path):
+    runtime_config.set_("auto_backup_enabled", "true")
+    out = backup_svc.maybe_run_auto_backup()
+    assert out["reason"] == "scheduled"
+    assert runtime_config.get("auto_backup_last_run_at")

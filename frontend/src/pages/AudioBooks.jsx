@@ -1,15 +1,16 @@
 import MediaTab from '../components/MediaTab.jsx';
 import { usePageTitle } from '../usePageTitle.js';
+import { t } from '../i18n.js';
 
 export default function AudioBooks() {
-  usePageTitle('Audiobooks');
+  usePageTitle(t('Audiobooks'));
   return (
     <MediaTab
       format="audiobook"
       pathPrefix="/audiobooks"
-      addLabel="+ Add Audiobook"
+      addLabel={t('+ Add Audiobook')}
       pairedFlagKey="also_ebook"
-      pairedFlagLabel="Also want the ebook"
+      pairedFlagLabel={t('Also want the ebook')}
     />
   );
 }

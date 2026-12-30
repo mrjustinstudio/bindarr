@@ -1,29 +1,59 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import { getJSON, patchJSON, postJSON } from '../api.js';
+import { getJSON, patchJSON, postJSON, withBase } from '../api.js';
 import { LANGUAGE_NAMES } from '../format.js';
 import { SearchingReleases } from './Searching.jsx';
+import { toast, toastError } from '../feedback.js';
+import { Empty, ErrorCard } from './states.jsx';
+import { useIsAdmin } from '../me.js';
+import { Check, X } from 'lucide-react';
+import { N, labels, t, tp } from '../i18n.js';
 
 const FORMAT_PATHS = {
   ebook: '/ebooks',
   audiobook: '/audiobooks',
   comic: '/comics',
   magazine: '/magazines',
+  manga: '/manga',
 };
 
-const FORMAT_LABELS = {
-  ebook: 'eBook',
-  audiobook: 'Audiobook',
-  comic: 'Comic',
-  magazine: 'Magazine',
+const FORMAT_LABELS = labels({
+  ebook: N('eBook'),
+  audiobook: N('Audiobook'),
+  comic: N('Comic'),
+  magazine: N('Magazine'),
+  manga: N('Manga'),
+});
+
+// Book.status as shown on the badge (the codes stay as they are).
+const STATUS_LABELS = labels({
+  wanted: N('wanted'),
+  downloading: N('downloading'),
+  downloaded: N('downloaded'),
+  missing: N('missing'),
+});
+
+// One whole sentence per format, so a language can keep its own capitals.
+const NOTHING_FOR = {
+  ebook: N('The indexers had nothing for this eBook right now.'),
+  audiobook: N('The indexers had nothing for this audiobook right now.'),
+  comic: N('The indexers had nothing for this comic right now.'),
+  magazine: N('The indexers had nothing for this magazine right now.'),
+  manga: N('The indexers had nothing for this manga right now.'),
 };
 
 export default function BookDrawer({ book, format = 'ebook', pathPrefix = '/ebooks', onChange, onClose }) {
+  // Users browse read-only: no toggles, series editor, rescan or releases
+  // (the releases search is admin-only on the server too).
+  const admin = useIsAdmin();
   const [releases, setReleases] = useState(null);
-  const [error, setError] = useState(null);
+  // The release search's own error (kept whole for the error card); the
+  // drawer's actions report through toasts instead.
+  const [releaseError, setReleaseError] = useState(null);
   const [loading, setLoading] = useState(false);
+  // Bumped by Try again to ask the indexers once more.
+  const [attempt, setAttempt] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
-  const [refreshResult, setRefreshResult] = useState(null);
   const [rescanning, setRescanning] = useState(false);
   // Active "view" format inside the drawer — independent of how the drawer
   // was opened, so a multi-format book can browse non-current-tab releases
@@ -40,21 +70,20 @@ export default function BookDrawer({ book, format = 'ebook', pathPrefix = '/eboo
   const viewPath = FORMAT_PATHS[viewFormat] || pathPrefix;
 
   useEffect(() => {
-    if (!book) return;
+    if (!book || !admin) return;
     setReleases(null);
-    setError(null);
-    setRefreshResult(null);
+    setReleaseError(null);
     setLoading(true);
     // Another book or format before the indexers answer drops this answer.
     let live = true;
     getJSON(`${viewPath}/${book.id}/releases`)
       .then((found) => live && setReleases(found))
-      .catch((e) => live && setError(e.message))
+      .catch((e) => live && setReleaseError(e))
       .finally(() => live && setLoading(false));
     return () => {
       live = false;
     };
-  }, [book, viewPath]);
+  }, [book, viewPath, attempt, admin]);
 
   useEffect(() => {
     function onKey(e) {
@@ -71,7 +100,7 @@ export default function BookDrawer({ book, format = 'ebook', pathPrefix = '/eboo
       const next = await patchJSON(`${pathPrefix}/${book.id}`, patch);
       onChange?.(next);
     } catch (e) {
-      setError(e.message);
+      toastError(e);
     }
   }
 
@@ -80,19 +109,20 @@ export default function BookDrawer({ book, format = 'ebook', pathPrefix = '/eboo
       await patchJSON(`/authors/${book.author_id}`, { monitored: !book.author_monitored });
       onChange?.({ ...book, author_monitored: !book.author_monitored });
     } catch (e) {
-      setError(e.message);
+      toastError(e);
     }
   }
 
   async function refreshAuthor() {
     setRefreshing(true);
-    setRefreshResult(null);
     try {
       const data = await postJSON(`/authors/${book.author_id}/refresh`, {});
-      setRefreshResult(data);
+      toast(data?.added > 0
+        ? tp(data.added, 'Refreshed {author}: added {n} new book.', 'Refreshed {author}: added {n} new books.', { author: book.author })
+        : t('Refreshed {author}: no new books found.', { author: book.author }));
       onChange?.(book);
     } catch (e) {
-      setError(e.message);
+      toastError(e);
     } finally {
       setRefreshing(false);
     }
@@ -102,9 +132,10 @@ export default function BookDrawer({ book, format = 'ebook', pathPrefix = '/eboo
     setRescanning(true);
     try {
       const next = await postJSON(`/ebooks/${book.id}/rescan`, {});
+      toast(t('Metadata rescanned.'));
       onChange?.(next);
     } catch (e) {
-      setError(e.message);
+      toastError(e);
     } finally {
       setRescanning(false);
     }
@@ -113,14 +144,14 @@ export default function BookDrawer({ book, format = 'ebook', pathPrefix = '/eboo
   // Formats this drawer can browse: anything the book wants OR has acquired.
   // Always include the active view so the selector doesn't disappear if the
   // user toggles the want flag off mid-browse.
-  const availableFormats = ['ebook', 'audiobook', 'comic', 'magazine'].filter(
+  const availableFormats = ['ebook', 'audiobook', 'comic', 'manga', 'magazine'].filter(
     (f) => book[`want_${f}`] || book[`has_${f}`] || f === viewFormat,
   );
-  const formatLabel = FORMAT_LABELS[viewFormat] || 'eBook';
+  const formatLabel = FORMAT_LABELS[viewFormat] || t('eBook');
 
   return (
     <div
-      className="fixed inset-0 z-20 bg-black/50 flex justify-end"
+      className="fixed inset-0 mt-0! z-20 bg-black/50 flex justify-end"
       onClick={onClose}
     >
       <aside
@@ -129,7 +160,7 @@ export default function BookDrawer({ book, format = 'ebook', pathPrefix = '/eboo
       >
         <header className="sticky top-0 z-10 flex items-start gap-4 p-4 bg-white border-b border-zinc-200 dark:bg-zinc-900 dark:border-zinc-800">
           {book.cover_url ? (
-            <img src={book.cover_url} alt="" className="w-16 h-24 object-cover rounded-xs shrink-0" />
+            <img src={withBase(book.cover_url)} alt="" className="w-16 h-24 object-cover rounded-xs shrink-0" />
           ) : (
             <div className="w-16 h-24 bg-zinc-200 dark:bg-zinc-800 rounded-xs shrink-0" />
           )}
@@ -139,7 +170,7 @@ export default function BookDrawer({ book, format = 'ebook', pathPrefix = '/eboo
                 to={`/books/${book.id}`}
                 onClick={onClose}
                 className="hover:text-teal-700 dark:hover:text-teal-300"
-                title="Open book detail page"
+                title={t('Open book detail page')}
               >
                 {book.title}
               </Link>
@@ -154,19 +185,20 @@ export default function BookDrawer({ book, format = 'ebook', pathPrefix = '/eboo
               </Link>
             </p>
             <div className="mt-1 flex items-center gap-2 flex-wrap">
-              <span className="text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded-sm bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
-                {book.status}
+              <span className="text-xs uppercase tracking-wide px-1.5 py-0.5 rounded-sm bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+                {STATUS_LABELS[book.status] || book.status}
               </span>
-              <FormatBadge label="eBook" want={book.want_ebook} have={book.has_ebook} />
-              <FormatBadge label="Audiobook" want={book.want_audiobook} have={book.has_audiobook} />
-              <FormatBadge label="Comic" want={book.want_comic} have={book.has_comic} />
-              <FormatBadge label="Magazine" want={book.want_magazine} have={book.has_magazine} />
+              <FormatBadge label={t('eBook')} want={book.want_ebook} have={book.has_ebook} />
+              <FormatBadge label={t('Audiobook')} want={book.want_audiobook} have={book.has_audiobook} />
+              <FormatBadge label={t('Comic')} want={book.want_comic} have={book.has_comic} />
+              <FormatBadge label={t('Manga')} want={book.want_manga} have={book.has_manga} />
+              <FormatBadge label={t('Magazine')} want={book.want_magazine} have={book.has_magazine} />
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1 rounded-sm text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-            aria-label="Close"
+            className="p-1 rounded-sm text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            aria-label={t('Close')}
           >
             <CloseIcon />
           </button>
@@ -174,36 +206,44 @@ export default function BookDrawer({ book, format = 'ebook', pathPrefix = '/eboo
 
         <BookMetadata book={book} />
 
+        {(admin || book.series_id) && (
         <div className="px-4 py-3 border-b border-zinc-200 dark:border-zinc-800 space-y-2">
+          {admin && (
+          <>
           <ToggleRow
-            label="Monitor this book"
-            help="Bindarr keeps trying to acquire desired formats until they're downloaded."
+            label={t('Monitor this book')}
+            help={t("Bindarr keeps trying to acquire desired formats until they're downloaded.")}
             checked={book.monitored}
             onChange={() => patchBook({ monitored: !book.monitored })}
           />
           <ToggleRow
-            label="Want eBook"
+            label={t('Want the eBook')}
             checked={book.want_ebook}
             onChange={() => patchBook({ want_ebook: !book.want_ebook })}
           />
           <ToggleRow
-            label="Want Audiobook"
+            label={t('Want the audiobook')}
             checked={book.want_audiobook}
             onChange={() => patchBook({ want_audiobook: !book.want_audiobook })}
           />
           <ToggleRow
-            label="Want Comic"
+            label={t('Want the comic')}
             checked={book.want_comic}
             onChange={() => patchBook({ want_comic: !book.want_comic })}
           />
           <ToggleRow
-            label="Want Magazine"
+            label={t('Want the manga')}
+            checked={book.want_manga}
+            onChange={() => patchBook({ want_manga: !book.want_manga })}
+          />
+          <ToggleRow
+            label={t('Want the magazine')}
             checked={book.want_magazine}
             onChange={() => patchBook({ want_magazine: !book.want_magazine })}
           />
           <ToggleRow
-            label={`Monitor ${book.author}`}
-            help="Auto-discover and add new books from this author."
+            label={t('Monitor {author}', { author: book.author })}
+            help={t('Auto-discover and add new books from this author.')}
             checked={book.author_monitored}
             onChange={toggleAuthorMonitored}
             trailing={
@@ -212,40 +252,39 @@ export default function BookDrawer({ book, format = 'ebook', pathPrefix = '/eboo
                 disabled={refreshing}
                 className="text-xs px-2 py-1 rounded-sm border border-zinc-300 text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
               >
-                {refreshing ? 'Refreshing…' : 'Refresh now'}
+                {refreshing ? t('Refreshing…') : t('Refresh')}
               </button>
             }
           />
-          {refreshResult && (
-            <p className="text-xs text-teal-700 dark:text-teal-400">
-              {refreshResult.added > 0
-                ? `Added ${refreshResult.added} new book${refreshResult.added === 1 ? '' : 's'}.`
-                : 'No new books found.'}
-            </p>
+          </>
           )}
 
           <SeriesEditor
             book={book}
             onChange={onChange}
-            onError={setError}
+            readOnly={!admin}
           />
 
+          {admin && (
           <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800">
             <button
               onClick={rescanMetadata}
               disabled={rescanning}
               className="text-xs text-zinc-500 hover:text-teal-700 disabled:opacity-50 dark:text-zinc-400 dark:hover:text-teal-300"
-              title="Re-fetch cover/description/publish-date from the original metadata provider"
+              title={t('Re-fetch cover/description/publish-date from the original metadata provider')}
             >
-              {rescanning ? 'Rescanning…' : 'Rescan metadata'}
+              {rescanning ? t('Rescanning…') : t('Rescan metadata')}
             </button>
           </div>
+          )}
         </div>
+        )}
 
+        {admin && (
         <div className="p-4 space-y-3">
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-              {formatLabel} releases (Prowlarr)
+              {t('{format} releases (Prowlarr)', { format: formatLabel })}
             </h3>
             {availableFormats.length > 1 && (
               <div className="flex gap-1">
@@ -255,7 +294,7 @@ export default function BookDrawer({ book, format = 'ebook', pathPrefix = '/eboo
                     onClick={() => setViewFormat(f)}
                     className={`text-xs px-2 py-1 rounded-md transition ${
                       f === viewFormat
-                        ? 'bg-teal-600 text-white dark:bg-teal-500'
+                        ? 'bg-teal-600 text-white dark:bg-teal-600'
                         : 'text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800'
                     }`}
                   >
@@ -266,27 +305,35 @@ export default function BookDrawer({ book, format = 'ebook', pathPrefix = '/eboo
             )}
           </div>
           <SearchingReleases searching={loading ? `${viewPath}/${book.id}` : null} />
-          {error && (
-            <div className="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300">
-              {error}
-              {error.toLowerCase().includes('prowlarr') && (
-                <p className="mt-1 text-xs opacity-80">Configure Prowlarr in Settings, then try again.</p>
-              )}
-            </div>
+          {releaseError && (
+            <ErrorCard
+              compact
+              error={releaseError}
+              onRetry={() => setAttempt((n) => n + 1)}
+              title={t('Couldn’t search the indexers.')}
+              setupTo="/settings/indexers"
+            />
           )}
           {releases && releases.length === 0 && (
-            <p className="text-sm text-zinc-500 dark:text-zinc-400">No releases found.</p>
+            <Empty
+              compact
+              title={t('No releases found.')}
+              action={{ label: t('Search again'), onClick: () => setAttempt((n) => n + 1) }}
+            >
+              {t(NOTHING_FOR[viewFormat] || NOTHING_FOR.ebook)}
+            </Empty>
           )}
           {releases && releases.length > 0 && (
             <ReleasesTable bookId={book.id} pathPrefix={viewPath} releases={releases} />
           )}
         </div>
+        )}
       </aside>
     </div>
   );
 }
 
-function SeriesEditor({ book, onChange, onError }) {
+function SeriesEditor({ book, onChange, readOnly = false }) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(book.series_name || '');
   const [position, setPosition] = useState(
@@ -311,10 +358,11 @@ function SeriesEditor({ book, onChange, onError }) {
         patch.clear_series = true;
       }
       const next = await patchJSON(`/ebooks/${book.id}`, patch);
+      toast(patch.clear_series ? t('Taken out of its series.') : t('Series saved.'));
       onChange?.(next);
       setEditing(false);
     } catch (e) {
-      onError?.(e.message);
+      toastError(e);
     } finally {
       setSaving(false);
     }
@@ -324,41 +372,52 @@ function SeriesEditor({ book, onChange, onError }) {
     setSaving(true);
     try {
       const next = await patchJSON(`/ebooks/${book.id}`, { clear_series: true });
+      toast(t('Taken out of its series.'));
       onChange?.(next);
     } catch (e) {
-      onError?.(e.message);
+      toastError(e);
     } finally {
       setSaving(false);
     }
   }
 
-  if (!editing && book.series_id) {
+  // Users see the series link only, with no Edit / Remove / Add.
+  if (readOnly && !book.series_id) return null;
+
+  if ((!editing || readOnly) && book.series_id) {
     return (
-      <div className="flex items-center gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
+      <div className={`flex items-center gap-2 ${readOnly ? '' : 'pt-2 border-t border-zinc-200 dark:border-zinc-800'}`}>
         <span className="text-sm text-zinc-700 dark:text-zinc-300">
-          Series:{' '}
-          <Link to={`/series/${book.series_id}`} className="text-teal-700 hover:text-teal-600 dark:text-teal-400 dark:hover:text-teal-300">
-            {book.series_name}
-          </Link>
+          {t('Series: {series}', {
+            series: (
+              <Link to={`/series/${book.series_id}`} className="text-teal-700 hover:text-teal-600 dark:text-teal-400 dark:hover:text-teal-300">
+                {book.series_name}
+              </Link>
+            ),
+          })}
           {book.series_position != null && (
             <span className="ml-1 text-xs text-zinc-500 dark:text-zinc-400">
               #{book.series_position}
             </span>
           )}
         </span>
+        {!readOnly && (
+        <>
         <button
           onClick={() => setEditing(true)}
           className="text-xs text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
         >
-          Edit
+          {t('Edit')}
         </button>
         <button
           onClick={clearSeries}
           disabled={saving}
           className="text-xs text-zinc-500 hover:text-red-600 dark:text-zinc-400 dark:hover:text-red-400"
         >
-          Remove
+          {t('Remove')}
         </button>
+        </>
+        )}
       </div>
     );
   }
@@ -370,7 +429,7 @@ function SeriesEditor({ book, onChange, onError }) {
           onClick={() => setEditing(true)}
           className="text-xs text-teal-700 hover:text-teal-600 dark:text-teal-400 dark:hover:text-teal-300"
         >
-          + Add to series
+          {t('+ Add to series')}
         </button>
       </div>
     );
@@ -379,13 +438,14 @@ function SeriesEditor({ book, onChange, onError }) {
   return (
     <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-2">
       <div className="text-xs text-zinc-500 dark:text-zinc-400">
-        Series for {book.author}. A new series is created if the name doesn't exist.
+        {t("Series for {author}. A new series is created if the name doesn't exist.", { author: book.author })}
       </div>
       <div className="flex gap-2">
         <input
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder="Series name"
+          placeholder={t('Series name')}
+          aria-label={t('Series name')}
           className="flex-1 px-3 py-1.5 rounded-md bg-white border border-zinc-300 text-sm text-zinc-900 placeholder-zinc-400 focus:outline-hidden focus:border-teal-600 dark:bg-zinc-950 dark:border-zinc-700 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-teal-400"
         />
         <input
@@ -394,6 +454,7 @@ function SeriesEditor({ book, onChange, onError }) {
           value={position}
           onChange={(e) => setPosition(e.target.value)}
           placeholder="#"
+          aria-label={t('Number in the series')}
           className="w-20 px-2 py-1.5 rounded-md bg-white border border-zinc-300 text-sm text-zinc-900 placeholder-zinc-400 focus:outline-hidden focus:border-teal-600 dark:bg-zinc-950 dark:border-zinc-700 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-teal-400"
         />
         <button
@@ -401,13 +462,13 @@ function SeriesEditor({ book, onChange, onError }) {
           disabled={saving}
           className="px-3 py-1.5 rounded-md text-sm font-medium bg-teal-600 text-white hover:bg-teal-700 disabled:opacity-40 dark:bg-teal-500 dark:hover:bg-teal-400 dark:text-zinc-950"
         >
-          {saving ? 'Saving…' : 'Save'}
+          {saving ? t('Saving…') : t('Save')}
         </button>
         <button
           onClick={() => setEditing(false)}
           className="px-3 py-1.5 rounded-md text-sm text-zinc-600 border border-zinc-300 hover:bg-zinc-50 dark:text-zinc-300 dark:border-zinc-700 dark:hover:bg-zinc-800"
         >
-          Cancel
+          {t('Cancel')}
         </button>
       </div>
     </div>
@@ -420,8 +481,8 @@ function FormatBadge({ label, want, have }) {
     ? 'bg-teal-100 text-teal-800 dark:bg-teal-900/50 dark:text-teal-300'
     : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300';
   return (
-    <span className={`text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded-sm ${cls}`}>
-      {label} {have ? '✓' : '·' }
+    <span className={`text-xs uppercase tracking-wide px-1.5 py-0.5 rounded-sm ${cls}`}>
+      {label} {have ? <Check size={12} className="inline-block shrink-0 align-[-2px]" role="img" aria-label={t('acquired')} /> : '·'}
     </span>
   );
 }
@@ -440,9 +501,11 @@ function ReleasesTable({ bookId, pathPrefix, releases }) {
         protocol: release.protocol,
       });
       setGrabState((s) => ({ ...s, [release.guid]: { status: 'sent' } }));
+      toast('Sent to the download client.');
     } catch (e) {
-      const url = release.magnet_url || release.download_url;
-      setGrabState((s) => ({ ...s, [release.guid]: { status: 'failed', error: e.message, url } }));
+      // The reason is a toast; the row offers Try again and the link itself.
+      toastError(e);
+      setGrabState((s) => ({ ...s, [release.guid]: { status: 'failed' } }));
     }
   }
 
@@ -451,10 +514,10 @@ function ReleasesTable({ bookId, pathPrefix, releases }) {
       <table className="min-w-full text-sm">
         <thead className="bg-zinc-50 text-xs uppercase tracking-wider text-zinc-500 dark:bg-zinc-800/60 dark:text-zinc-400">
           <tr>
-            <th className="px-3 py-2 text-left">Release</th>
-            <th className="px-3 py-2 text-right">Size</th>
-            <th className="px-3 py-2 text-right">Seeders</th>
-            <th className="px-3 py-2 text-right">Age</th>
+            <th className="px-3 py-2 text-left">{t('Release')}</th>
+            <th className="px-3 py-2 text-right">{t('Size')}</th>
+            <th className="px-3 py-2 text-right">{t('Seeders')}</th>
+            <th className="px-3 py-2 text-right">{t('Age')}</th>
             <th className="px-3 py-2"></th>
           </tr>
         </thead>
@@ -483,27 +546,30 @@ function ReleasesTable({ bookId, pathPrefix, releases }) {
 
 function GrabCell({ release, state, onGrab }) {
   const href = release.magnet_url || release.download_url;
-  if (!href) return <span className="text-xs text-zinc-400">—</span>;
+  if (!href) return <span className="text-xs text-zinc-500 dark:text-zinc-400">—</span>;
 
   if (state?.status === 'sent') {
-    return <span className="text-xs text-teal-700 dark:text-teal-400">✓ Sent</span>;
+    return <span className="inline-flex items-center gap-1 text-xs text-teal-700 dark:text-teal-400"><Check size={12} className="inline-block shrink-0 align-[-2px]" aria-hidden="true" /> {t('Sent')}</span>;
   }
 
   if (state?.status === 'failed') {
     return (
       <div className="flex items-center gap-2 justify-end">
-        <span title={state.error} className="text-xs text-red-600 dark:text-red-400">✗ {trimError(state.error)}</span>
-        {state.url && (
-          <a
-            href={state.url}
-            target="_blank"
-            rel="noreferrer"
-            className="text-xs underline text-zinc-500 dark:text-zinc-400"
-            title="Open magnet/URL manually as a fallback"
-          >
-            open
-          </a>
-        )}
+        <button
+          onClick={onGrab}
+          className="text-xs px-2 py-1 rounded-sm border border-zinc-300 text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
+        >
+          {t('Try again')}
+        </button>
+        <a
+          href={href}
+          target="_blank"
+          rel="noreferrer"
+          className="text-xs underline text-zinc-500 dark:text-zinc-400"
+          title={t('Open the magnet or download link yourself')}
+        >
+          {t('Open link')}
+        </a>
       </div>
     );
   }
@@ -514,15 +580,11 @@ function GrabCell({ release, state, onGrab }) {
       disabled={state?.status === 'grabbing'}
       className="text-xs px-2 py-1 rounded-sm border border-teal-600 text-teal-700 hover:bg-teal-50 disabled:opacity-50 dark:border-teal-400 dark:text-teal-400 dark:hover:bg-teal-950"
     >
-      {state?.status === 'grabbing' ? 'Sending…' : 'Grab'}
+      {state?.status === 'grabbing' ? t('Sending…') : t('Grab')}
     </button>
   );
 }
 
-function trimError(msg) {
-  if (!msg) return 'failed';
-  return msg.length > 60 ? msg.slice(0, 57) + '…' : msg;
-}
 
 function formatSize(bytes) {
   if (!bytes) return '—';
@@ -541,10 +603,10 @@ function ageDays(iso) {
   const ms = Date.now() - new Date(iso).getTime();
   if (Number.isNaN(ms)) return '—';
   const d = Math.floor(ms / (1000 * 60 * 60 * 24));
-  if (d < 1) return 'today';
-  if (d < 30) return `${d}d`;
-  if (d < 365) return `${Math.floor(d / 30)}mo`;
-  return `${Math.floor(d / 365)}y`;
+  if (d < 1) return t('today');
+  if (d < 30) return t('{n}d', { n: d });
+  if (d < 365) return t('{n}mo', { n: Math.floor(d / 30) });
+  return t('{n}y', { n: Math.floor(d / 365) });
 }
 
 function ToggleRow({ label, help, checked, onChange, trailing }) {
@@ -584,19 +646,19 @@ function BookMetadata({ book }) {
   const rows = [];
 
   if (book.published_date) {
-    rows.push(['Published', formatPublishedDate(book.published_date)]);
+    rows.push([t('Published'), formatPublishedDate(book.published_date)]);
   }
   if (book.publisher) {
-    rows.push(['Publisher', book.publisher]);
+    rows.push([t('Publisher'), book.publisher]);
   }
   if (book.language) {
     const friendly = LANGUAGE_NAMES[book.language];
     rows.push([
-      'Language',
+      t('Language'),
       friendly ? (
         <>
           {friendly}
-          <span className="ml-1.5 font-mono text-xs text-zinc-400 dark:text-zinc-500">
+          <span className="ml-1.5 font-mono text-xs text-zinc-500 dark:text-zinc-400">
             {book.language}
           </span>
         </>
@@ -606,7 +668,7 @@ function BookMetadata({ book }) {
     ]);
   }
   if (book.page_count) {
-    rows.push(['Pages', book.page_count.toLocaleString()]);
+    rows.push([t('Pages'), book.page_count.toLocaleString()]);
   }
   if (book.isbn13) {
     rows.push([
@@ -660,7 +722,7 @@ function Description({ text }) {
           onClick={() => setExpanded((v) => !v)}
           className="mt-1 text-xs text-teal-700 hover:text-teal-600 dark:text-teal-400 dark:hover:text-teal-300"
         >
-          {expanded ? 'Show less' : 'Show more'}
+          {expanded ? t('Show less') : t('Show more')}
         </button>
       )}
     </div>
@@ -681,10 +743,5 @@ function formatPublishedDate(iso) {
 }
 
 function CloseIcon() {
-  return (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <line x1="18" y1="6" x2="6" y2="18" />
-      <line x1="6" y1="6" x2="18" y2="18" />
-    </svg>
-  );
+  return <X size={20} aria-hidden="true" />;
 }

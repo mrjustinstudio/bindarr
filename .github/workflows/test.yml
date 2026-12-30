@@ -51,12 +51,12 @@ concurrency:
 jobs:
   backend:
     name: Backend (ruff + pytest)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.15'
           cache: pip
@@ -84,14 +84,14 @@ jobs:
 
   frontend:
     name: Frontend (vitest + build)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '26'
+          node-version: '26.13.1'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
@@ -114,5 +114,32 @@ jobs:
         run: npm test -- --run
 
       - name: Production build (also confirms Vite config + JSX parses)
+        working-directory: frontend
+        run: npm run build
+
+  # The same checks on the newest runner and the newest Node 26. Tests and releases
+  # are pinned (ubuntu-24.04, Node 26.13.1), so a newer machine shows up here
+  # first; when this passes there for a while, move the pins forward together.
+  frontend-newest:
+    name: Frontend on the newest runner (ubuntu-latest, newest Node 26)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+          check-latest: true
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install (the versions in package-lock.json)
+        working-directory: frontend
+        run: npm install
+      - name: ESLint
+        working-directory: frontend
+        run: npm run lint
+      - name: Vitest
+        working-directory: frontend
+        run: npm test -- --run
+      - name: Production build
         working-directory: frontend
         run: npm run build

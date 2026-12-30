@@ -1,108 +1,111 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { del, getJSON, patchJSON, postForm, postJSON } from '../api.js';
 import { usePageTitle } from '../usePageTitle.js';
+import { confirmAction, toast, toastError } from '../feedback.js';
+import { Empty, ErrorCard, Loading } from '../components/states.jsx';
+import { N, labels, t, tp } from '../i18n.js';
 
 // What each list type needs. `source` is the main field; `shelves` (when
 // set) are the choices for the shelf field, which the trending lists call
 // the period (`shelfName`), with words for each choice (`shelfLabels`).
 export const KIND_INFO = {
-  goodreads: {
-    label: 'Goodreads shelf',
-    source: 'Profile link or user number',
+  goodreads: labels({
+    label: N('Goodreads shelf'),
+    source: N('Profile link or user number'),
     placeholder: 'https://www.goodreads.com/user/show/12345-name',
-    help: 'Your Goodreads profile must be public. The number in your profile link is all Bindarr needs.',
-    shelfHelp: 'Shelf name, e.g. to-read, or one of your own shelves.',
+    help: N('Your Goodreads profile must be public. The number in your profile link is all Bindarr needs.'),
+    shelfHelp: N('Shelf name, e.g. to-read, or one of your own shelves.'),
     defaultShelf: 'to-read',
-  },
-  openlibrary: {
-    label: 'Open Library shelf',
-    source: 'Open Library username',
-    placeholder: 'your_username',
-    help: 'Your reading log must be public (Open Library: Settings > Privacy).',
+  }),
+  openlibrary: labels({
+    label: N('Open Library shelf'),
+    source: N('Open Library username'),
+    placeholder: N('your_username'),
+    help: N('Your reading log must be public (Open Library: Settings > Privacy).'),
     shelves: ['want-to-read', 'currently-reading', 'already-read'],
     defaultShelf: 'want-to-read',
-  },
-  hardcover: {
+  }),
+  hardcover: labels({
     label: 'Hardcover',
     source: null,
-    help: 'Uses the Hardcover API key from Settings > Connections; follows your own shelves.',
+    help: N('Uses the Hardcover API key from Settings > Metadata; follows your own shelves.'),
     shelves: ['want-to-read', 'currently-reading', 'read', 'did-not-finish'],
     defaultShelf: 'want-to-read',
-  },
-  hardcover_trending: {
-    label: 'Hardcover trending',
+  }),
+  hardcover_trending: labels({
+    label: N('Hardcover trending'),
     source: null,
-    help: 'The 20 books the most Hardcover readers finished in the period you pick. Uses the Hardcover API key from Settings > Connections. Each check adds the books that are new on the list; none are removed.',
-    shelfName: 'Period',
+    help: N('The 20 books the most Hardcover readers finished in the period you pick. Uses the Hardcover API key from Settings > Metadata. Each check adds the books that are new on the list; none are removed.'),
+    shelfName: N('Period'),
     shelves: ['week', 'month', 'three_month', 'one_year', 'all'],
-    shelfLabels: {
-      week: 'Past week',
-      month: 'Past month',
-      three_month: 'Past 3 months',
-      one_year: 'Past year',
-      all: 'All time',
-    },
+    shelfLabels: labels({
+      week: N('Past week'),
+      month: N('Past month'),
+      three_month: N('Past 3 months'),
+      one_year: N('Past year'),
+      all: N('All time'),
+    }),
     defaultShelf: 'week',
-  },
-  openlibrary_trending: {
-    label: 'Open Library trending',
+  }),
+  openlibrary_trending: labels({
+    label: N('Open Library trending'),
     source: null,
-    help: 'The 20 most-wanted books on Open Library in the period you pick. No key needed. Each check adds the books that are new on the list; none are removed.',
-    shelfName: 'Period',
+    help: N('The 20 most-wanted books on Open Library in the period you pick. No key needed. Each check adds the books that are new on the list; none are removed.'),
+    shelfName: N('Period'),
     shelves: ['daily', 'weekly', 'monthly', 'yearly'],
-    shelfLabels: { daily: 'Today', weekly: 'Past week', monthly: 'Past month', yearly: 'Past year' },
+    shelfLabels: labels({ daily: N('Today'), weekly: N('Past week'), monthly: N('Past month'), yearly: N('Past year') }),
     defaultShelf: 'weekly',
-  },
-  hardcover_list: {
-    label: 'Hardcover list',
-    source: 'List link',
+  }),
+  hardcover_list: labels({
+    label: N('Hardcover list'),
+    source: N('List link'),
     placeholder: 'https://hardcover.app/@you/lists/my-list',
-    help: 'One of your Hardcover lists, or anyone\'s public list. Uses the Hardcover API key from Settings > Connections.',
-  },
-  openlibrary_list: {
-    label: 'Open Library list',
-    source: 'List link',
+    help: N('One of your Hardcover lists, or anyone\'s public list. Uses the Hardcover API key from Settings > Metadata.'),
+  }),
+  openlibrary_list: labels({
+    label: N('Open Library list'),
+    source: N('List link'),
     placeholder: 'https://openlibrary.org/people/you/lists/OL123L',
-    help: 'Any public Open Library list. Its works and editions are followed; authors and subjects in the list are skipped. No key needed.',
-  },
-  rss: {
-    label: 'RSS or Atom feed',
-    source: 'Feed address',
+    help: N('Any public Open Library list. Its works and editions are followed; authors and subjects in the list are skipped. No key needed.'),
+  }),
+  rss: labels({
+    label: N('RSS or Atom feed'),
+    source: N('Feed address'),
     placeholder: 'https://example.com/books.rss',
-    help: 'Any feed of books: a blog\'s picks, a library\'s new arrivals, a shop\'s list. Each item\'s title is the book; the author comes from the item, or from "Title by Author".',
-  },
-  json: {
-    label: 'Custom list (JSON)',
-    source: 'Address',
+    help: N('Any feed of books: a blog\'s picks, a library\'s new arrivals, a shop\'s list. Each item\'s title is the book; the author comes from the item, or from "Title by Author".'),
+  }),
+  json: labels({
+    label: N('Custom list (JSON)'),
+    source: N('Address'),
     placeholder: 'https://example.com/books.json',
-    help: 'An address that answers with a JSON list of books: [{"title": "...", "author": "...", "isbn": "..."}]. Only title is required.',
-  },
-  bindarr: {
-    label: 'Another Bindarr',
-    source: 'Bindarr address',
+    help: N('An address that answers with a JSON list of books: [{"title": "...", "author": "...", "isbn": "..."}]. Only title is required.'),
+  }),
+  bindarr: labels({
+    label: N('Another Bindarr'),
+    source: N('Bindarr address'),
     placeholder: 'http://other-bindarr:8000',
-    help: 'Follows the books on another Bindarr. Its API key is under Settings > Security there; leave it empty if that Bindarr has none.',
-    shelfName: 'Follow',
+    help: N('Follows the books on another Bindarr. Its API key is under Settings > Security there; leave it empty if that Bindarr has none.'),
+    shelfName: N('Follow'),
     shelves: ['wanted', 'ebooks', 'audiobooks'],
-    shelfLabels: { wanted: 'Its wanted list', ebooks: 'Its ebooks', audiobooks: 'Its audiobooks' },
+    shelfLabels: labels({ wanted: N('Its wanted list'), ebooks: N('Its ebooks'), audiobooks: N('Its audiobooks') }),
     defaultShelf: 'wanted',
     apiKey: true,
-  },
-  csv: {
-    label: 'Goodreads or StoryGraph export (CSV)',
+  }),
+  csv: labels({
+    label: N('Goodreads or StoryGraph export (CSV)'),
     source: null,
-    help: 'Goodreads: My Books > Import and export > Export library. StoryGraph: Manage account > Export StoryGraph library. Read once; upload again to add more.',
-    shelfHelp: 'Only rows on this shelf (Goodreads "Exclusive Shelf", StoryGraph "Read Status"). Blank for every row.',
+    help: N('Goodreads: My Books > Import and export > Export library. StoryGraph: Manage account > Export StoryGraph library. Read once; upload again to add more.'),
+    shelfHelp: N('Only rows on this shelf (Goodreads "Exclusive Shelf", StoryGraph "Read Status"). Blank for every row.'),
     defaultShelf: 'to-read',
-  },
+  }),
 };
 
 // Sources that closed for good. Their lists stay (paused, with a note from
 // the server) until deleted, but can't be added, checked or resumed.
-export const RETIRED_KINDS = {
-  nyt: 'New York Times best sellers',
-};
+export const RETIRED_KINDS = labels({
+  nyt: N('New York Times best sellers'),
+});
 
 // The words for a list's shelf or period, e.g. "Past week" for "week".
 export function shelfLabel(kind, shelf) {
@@ -110,36 +113,43 @@ export function shelfLabel(kind, shelf) {
 }
 
 export const STATUS_INFO = {
-  added: { label: 'Added', cls: 'text-teal-800 bg-teal-100 dark:text-teal-300 dark:bg-teal-900/50' },
-  in_library: { label: 'Already in library', cls: 'text-zinc-700 bg-zinc-100 dark:text-zinc-200 dark:bg-zinc-800' },
-  pending: { label: 'Waiting', cls: 'text-sky-800 bg-sky-100 dark:text-sky-300 dark:bg-sky-900/40' },
-  not_found: { label: 'Not found', cls: 'text-amber-800 bg-amber-100 dark:text-amber-300 dark:bg-amber-900/40' },
-  excluded: { label: 'Deleted, skipped', cls: 'text-zinc-500 bg-zinc-100 dark:text-zinc-400 dark:bg-zinc-800' },
+  added: labels({ label: N('Added'), cls: 'text-teal-800 bg-teal-100 dark:text-teal-300 dark:bg-teal-900/50' }),
+  in_library: labels({ label: N('Already in library'), cls: 'text-zinc-700 bg-zinc-100 dark:text-zinc-200 dark:bg-zinc-800' }),
+  pending: labels({ label: N('Waiting'), cls: 'text-sky-800 bg-sky-100 dark:text-sky-300 dark:bg-sky-900/40' }),
+  not_found: labels({ label: N('Not found'), cls: 'text-amber-800 bg-amber-100 dark:text-amber-300 dark:bg-amber-900/40' }),
+  excluded: labels({ label: N('Deleted, skipped'), cls: 'text-zinc-600 bg-zinc-100 dark:text-zinc-400 dark:bg-zinc-800' }),
 };
 
 const STATUS_ORDER = ['added', 'in_library', 'pending', 'not_found', 'excluded'];
 
+// "5 added", "2 not found": one whole phrase per status, by number.
+const COUNT_WORDS = {
+  added: (n) => tp(n, '{n} added', '{n} added'),
+  in_library: (n) => tp(n, '{n} already in library', '{n} already in library'),
+  pending: (n) => tp(n, '{n} waiting', '{n} waiting'),
+  not_found: (n) => tp(n, '{n} not found', '{n} not found'),
+  excluded: (n) => tp(n, '{n} deleted, skipped', '{n} deleted, skipped'),
+};
+
 export function describeCounts(counts) {
-  const parts = STATUS_ORDER.filter((s) => counts?.[s]).map(
-    (s) => `${counts[s]} ${STATUS_INFO[s].label.toLowerCase()}`,
-  );
-  return parts.length ? parts.join(' · ') : 'No books seen yet';
+  const parts = STATUS_ORDER.filter((s) => counts?.[s]).map((s) => COUNT_WORDS[s](counts[s]));
+  return parts.length ? parts.join(' · ') : t('No books seen yet');
 }
 
 export function formatsLabel(list) {
-  if (list.want_ebook && list.want_audiobook) return 'ebook + audiobook';
-  if (list.want_audiobook) return 'audiobook';
-  return 'ebook';
+  if (list.want_ebook && list.want_audiobook) return t('ebook + audiobook');
+  if (list.want_audiobook) return t('audiobook');
+  return t('ebook');
 }
 
 function ago(iso) {
-  if (!iso) return 'never';
+  if (!iso) return t('never');
   const d = new Date(iso.endsWith('Z') || iso.includes('+') ? iso : `${iso}Z`);
   const mins = Math.round((Date.now() - d.getTime()) / 60000);
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins} min ago`;
+  if (mins < 1) return t('just now');
+  if (mins < 60) return tp(mins, '{n} min ago', '{n} min ago');
   const hours = Math.round(mins / 60);
-  if (hours < 48) return `${hours} h ago`;
+  if (hours < 48) return tp(hours, '{n} h ago', '{n} h ago');
   return d.toLocaleDateString();
 }
 
@@ -151,16 +161,23 @@ const primaryCls =
   'text-xs px-3 py-1.5 rounded-sm bg-teal-600 text-white hover:bg-teal-700 disabled:opacity-50';
 
 export default function ReadingLists() {
-  usePageTitle('Reading lists');
+  usePageTitle(t('Reading lists'));
+  // null until the first answer: placeholders, not "No reading lists yet".
   const [lists, setLists] = useState(null);
-  const [error, setError] = useState(null);
+  const [loadError, setLoadError] = useState(null);
+  const loaded = useRef(false);
+  const typeRef = useRef(null);
 
+  // A failed first load shows the error card; a failed reload keeps the
+  // lists on screen and says so in a toast.
   const load = useCallback(async () => {
     try {
       setLists(await getJSON('/import-lists'));
-      setError(null);
+      loaded.current = true;
+      setLoadError(null);
     } catch (e) {
-      setError(e.message);
+      if (loaded.current) toastError(e);
+      else setLoadError(e);
     }
   }, []);
 
@@ -168,20 +185,30 @@ export default function ReadingLists() {
     load();
   }, [load]);
 
+  function retryLoad() {
+    setLoadError(null);
+    load();
+  }
+
   return (
     <div className="space-y-6">
       <div className="space-y-1">
-        <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">Reading lists</h2>
+        <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">{t('Reading lists')}</h2>
         <p className="text-sm text-zinc-500 dark:text-zinc-400">
-          Bindarr checks these lists on a schedule (Settings &gt; Schedules) and adds their new books
-          as wanted. Books stay when they leave a list, and a book you delete is not added back.
+          {t('Bindarr checks these lists on a schedule (System > Tasks) and adds their new books as wanted. Books stay when they leave a list, and a book you delete is not added back.')}
         </p>
       </div>
-      {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
-      {lists === null ? (
-        <p className="text-sm text-zinc-500 dark:text-zinc-400">Loading...</p>
+      {loadError ? (
+        <ErrorCard error={loadError} onRetry={retryLoad} title={t('Couldn’t load your reading lists.')} />
+      ) : lists === null ? (
+        <Loading shape="rows" count={3} label={t('Loading reading lists')} />
       ) : lists.length === 0 ? (
-        <p className="text-sm text-zinc-500 dark:text-zinc-400">No reading lists yet. Add one below.</p>
+        <Empty
+          title={t('No reading lists yet.')}
+          action={{ label: t('Add a list'), onClick: () => typeRef.current?.focus() }}
+        >
+          {t('Follow a Goodreads shelf, a Hardcover list or a feed, and Bindarr adds its new books as wanted.')}
+        </Empty>
       ) : (
         <div className="space-y-3">
           {lists.map((l) => (
@@ -189,31 +216,55 @@ export default function ReadingLists() {
           ))}
         </div>
       )}
-      <AddList onAdded={load} />
+      <AddList onAdded={load} typeRef={typeRef} />
     </div>
   );
 }
 
+// What a check found, in one line for the toast.
+function syncSummary(r) {
+  const vars = {
+    onList: r.on_list ?? '?',
+    fresh: r.new ?? 0,
+    added: r.added ?? 0,
+    inLibrary: r.in_library ?? 0,
+    notFound: r.not_found ?? 0,
+    retried: r.retried,
+  };
+  return r.retried !== undefined
+    ? t('{onList} on the list, {fresh} new: added {added}, {inLibrary} already in library, {notFound} not found (retried {retried})', vars)
+    : t('{onList} on the list, {fresh} new: added {added}, {inLibrary} already in library, {notFound} not found', vars);
+}
+
 function ListCard({ list, onChange }) {
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState(null);
-  const [error, setError] = useState(null);
   const [showItems, setShowItems] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
   const info = KIND_INFO[list.kind] || { label: RETIRED_KINDS[list.kind] || list.kind };
 
-  async function run(fn) {
+  // done(result) gives the toast's words; a check that couldn't read the
+  // list is an error toast.
+  async function run(fn, done) {
     setBusy(true);
-    setError(null);
     try {
       const r = await fn();
-      if (r) setResult(r);
+      if (r?.error) toast.error(t('Couldn’t read the list: {error}', { error: r.error }));
+      else if (done) toast(done(r));
       await onChange();
     } catch (e) {
-      setError(e.message);
+      toastError(e);
     } finally {
       setBusy(false);
     }
+  }
+
+  async function remove() {
+    const ok = await confirmAction({
+      title: t('Remove this reading list?'),
+      body: t('Bindarr stops following it. Books it added stay in your library.'),
+      detail: list.name,
+      action: t('Remove list'),
+    });
+    if (ok) run(() => del(`/import-lists/${list.id}`), () => t('Removed {name}', { name: list.name }));
   }
 
   const where = [list.source, shelfLabel(list.kind, list.shelf)].filter(Boolean).join(' · ');
@@ -224,23 +275,23 @@ function ListCard({ list, onChange }) {
           <div className="flex items-center gap-2">
             <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{list.name}</h3>
             {!list.enabled && (
-              <span className="text-[11px] px-1.5 rounded-sm bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
-                {list.retired ? 'closed' : 'paused'}
+              <span className="text-[11px] px-1.5 rounded-sm bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400">
+                {list.retired ? t('closed') : t('paused')}
               </span>
             )}
           </div>
           <p className="text-xs text-zinc-500 dark:text-zinc-400 break-all">
             {info.label}
-            {where ? ` · ${where}` : ''} · adds as {formatsLabel(list)}
+            {where ? ` · ${where}` : ''} · {t('adds as {formats}', { formats: formatsLabel(list) })}
           </p>
           <p className="text-xs text-zinc-500 dark:text-zinc-400">
-            Checked {ago(list.last_synced_at)} · {describeCounts(list.counts)}
+            {t('Checked {when}', { when: ago(list.last_synced_at) })} · {describeCounts(list.counts)}
           </p>
           {list.retired ? (
             <p className="text-xs text-amber-700 dark:text-amber-400">{list.last_error}</p>
           ) : (
             list.last_error && (
-              <p className="text-xs text-red-600 dark:text-red-400">Last check: {list.last_error}</p>
+              <p className="text-xs text-red-600 dark:text-red-400">{t('Last check: {error}', { error: list.last_error })}</p>
             )
           )}
         </div>
@@ -249,92 +300,72 @@ function ListCard({ list, onChange }) {
             <button
               className={primaryCls}
               disabled={busy}
-              onClick={() => run(() => postJSON(`/import-lists/${list.id}/sync`, {}))}
+              onClick={() => run(() => postJSON(`/import-lists/${list.id}/sync`, {}), syncSummary)}
             >
-              {busy ? 'Checking...' : 'Check now'}
+              {busy ? t('Checking…') : t('Check now')}
             </button>
           )}
           {!list.retired && list.counts?.not_found > 0 && (
             <button
               className={btnCls}
               disabled={busy}
-              onClick={() => run(() => postJSON(`/import-lists/${list.id}/retry`, {}))}
+              onClick={() => run(() => postJSON(`/import-lists/${list.id}/retry`, {}), syncSummary)}
             >
-              Retry not found
+              {t('Retry not found')}
             </button>
           )}
           <button className={btnCls} onClick={() => setShowItems((v) => !v)}>
-            {showItems ? 'Hide books' : 'Books'}
+            {showItems ? t('Hide books') : t('Books')}
           </button>
           {!list.retired && (
             <button
               className={btnCls}
               disabled={busy}
-              onClick={() => run(() => patchJSON(`/import-lists/${list.id}`, { enabled: !list.enabled }))}
+              onClick={() =>
+                run(
+                  () => patchJSON(`/import-lists/${list.id}`, { enabled: !list.enabled }),
+                  () => (list.enabled ? t('{name} paused', { name: list.name }) : t('{name} resumed', { name: list.name })),
+                )
+              }
             >
-              {list.enabled ? 'Pause' : 'Resume'}
+              {list.enabled ? t('Pause') : t('Resume')}
             </button>
           )}
-          {confirmDelete ? (
-            <>
-              <button
-                className="text-xs px-3 py-1.5 rounded-sm bg-red-600 text-white hover:bg-red-700"
-                onClick={() => run(() => del(`/import-lists/${list.id}`))}
-              >
-                Stop following
-              </button>
-              <button className={btnCls} onClick={() => setConfirmDelete(false)}>
-                Cancel
-              </button>
-            </>
-          ) : (
-            <button
-              className="text-xs px-3 py-1.5 rounded-sm text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
-              title="Books it added stay in the library."
-              onClick={() => setConfirmDelete(true)}
-            >
-              Remove
-            </button>
-          )}
+          <button
+            className="text-xs px-3 py-1.5 rounded-sm text-red-700 hover:bg-red-50 disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-950/40"
+            title={t('Books it added stay in the library.')}
+            disabled={busy}
+            onClick={remove}
+          >
+            {t('Remove')}
+          </button>
         </div>
       </div>
       <FormatToggles list={list} onChange={onChange} />
-      {result && (
-        <p className="text-xs text-zinc-600 dark:text-zinc-300">
-          {result.error
-            ? `Could not read the list: ${result.error}`
-            : `${result.on_list ?? '?'} on the list, ${result.new ?? 0} new: added ${result.added ?? 0}, ${result.in_library ?? 0} already in library, ${result.not_found ?? 0} not found`}
-          {result.retried !== undefined ? ` (retried ${result.retried})` : ''}
-        </p>
-      )}
-      {error && <p className="text-xs text-red-600 dark:text-red-400">{error}</p>}
       {showItems && <ListItems listId={list.id} />}
     </div>
   );
 }
 
 function FormatToggles({ list, onChange }) {
-  const [error, setError] = useState(null);
   async function toggle(key) {
     try {
       await patchJSON(`/import-lists/${list.id}`, { [key]: !list[key] });
-      setError(null);
       await onChange();
     } catch (e) {
-      setError(e.message);
+      toastError(e);
     }
   }
   return (
     <div className="flex items-center gap-4 text-xs text-zinc-700 dark:text-zinc-300">
       <label className="flex items-center gap-1.5">
         <input type="checkbox" checked={list.want_ebook} onChange={() => toggle('want_ebook')} />
-        Want ebook
+        {t('Want ebook')}
       </label>
       <label className="flex items-center gap-1.5">
         <input type="checkbox" checked={list.want_audiobook} onChange={() => toggle('want_audiobook')} />
-        Want audiobook
+        {t('Want audiobook')}
       </label>
-      {error && <span className="text-red-600 dark:text-red-400">{error}</span>}
     </div>
   );
 }
@@ -342,38 +373,60 @@ function FormatToggles({ list, onChange }) {
 function ListItems({ listId }) {
   const [items, setItems] = useState(null);
   const [status, setStatus] = useState('');
-  const [error, setError] = useState(null);
+  const [loadError, setLoadError] = useState(null);
+  const [tries, setTries] = useState(0);
+  const loaded = useRef(false);
 
+  // A failed first load shows the error card; a failed filter change
+  // keeps the books on screen and says so in a toast.
   useEffect(() => {
+    let alive = true;
     const q = status ? `?status=${encodeURIComponent(status)}` : '';
     getJSON(`/import-lists/${listId}/items${q}`)
       .then((r) => {
+        if (!alive) return;
+        loaded.current = true;
         setItems(r);
-        setError(null);
+        setLoadError(null);
       })
-      .catch((e) => setError(e.message));
-  }, [listId, status]);
+      .catch((e) => {
+        if (!alive) return;
+        if (loaded.current) toastError(e);
+        else setLoadError(e);
+      });
+    return () => { alive = false; };
+  }, [listId, status, tries]);
 
   return (
     <div className="border-t border-zinc-100 dark:border-zinc-800 pt-2 space-y-2">
       <select
         value={status}
         onChange={(e) => setStatus(e.target.value)}
-        aria-label="Show"
+        aria-label={t('Show')}
         className="px-2 py-1 rounded-sm bg-white border border-zinc-300 text-xs text-zinc-900 dark:bg-zinc-950 dark:border-zinc-700 dark:text-zinc-100"
       >
-        <option value="">All books</option>
+        <option value="">{t('All books')}</option>
         {STATUS_ORDER.map((s) => (
           <option key={s} value={s}>
             {STATUS_INFO[s].label}
           </option>
         ))}
       </select>
-      {error && <p className="text-xs text-red-600 dark:text-red-400">{error}</p>}
-      {items === null ? (
-        <p className="text-xs text-zinc-500 dark:text-zinc-400">Loading...</p>
+      {loadError ? (
+        <ErrorCard
+          compact
+          error={loadError}
+          onRetry={() => { setLoadError(null); setTries((n) => n + 1); }}
+          title={t('Couldn’t load this list’s books.')}
+        />
+      ) : items === null ? (
+        <Loading shape="rows" count={3} label={t('Loading the list’s books')} />
+      ) : items.length === 0 && status ? (
+        <Empty compact title={t('No books match this filter.')} action={{ label: t('Show all books'), onClick: () => setStatus('') }} />
       ) : items.length === 0 ? (
-        <p className="text-xs text-zinc-500 dark:text-zinc-400">None.</p>
+        <Empty compact title={t('No books seen on this list yet.')}>
+          {t('Check now reads the list and adds its books.')}
+        </Empty>
       ) : (
         <ul className="divide-y divide-zinc-100 dark:divide-zinc-800 text-sm max-h-96 overflow-y-auto">
           {items.map((i) => {
@@ -402,7 +455,7 @@ function ListItems({ listId }) {
   );
 }
 
-function AddList({ onAdded }) {
+function AddList({ onAdded, typeRef }) {
   const [kind, setKind] = useState('goodreads');
   const [name, setName] = useState('');
   const [source, setSource] = useState('');
@@ -425,13 +478,18 @@ function AddList({ onAdded }) {
 
   async function submit(e) {
     e.preventDefault();
+    // A missing file is told next to the field; the server's refusals
+    // come back as a toast.
+    if (kind === 'csv' && !file) {
+      setError(t('Choose the export file first.'));
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
       const listName = name.trim() || info.label;
       let created;
       if (kind === 'csv') {
-        if (!file) throw new Error('Choose the export file first');
         const fd = new FormData();
         fd.append('file', file);
         fd.append('name', listName);
@@ -455,12 +513,13 @@ function AddList({ onAdded }) {
       setFile(null);
       setApiKey('');
       await onAdded();
+      toast(t('Added {name}. Checking it now.', { name: listName }));
       // First check right away so the operator sees it work.
       postJSON(`/import-lists/${created.id}/sync`, {})
         .then(onAdded)
         .catch(() => {});
     } catch (err) {
-      setError(err.message);
+      toastError(err);
     } finally {
       setBusy(false);
     }
@@ -471,11 +530,11 @@ function AddList({ onAdded }) {
       onSubmit={submit}
       className="rounded-lg border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900 space-y-3"
     >
-      <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Add a reading list</h3>
+      <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{t('Add a reading list')}</h3>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="space-y-1 text-xs text-zinc-600 dark:text-zinc-300">
-          <span>Type</span>
-          <select value={kind} onChange={(e) => pickKind(e.target.value)} className={inputCls}>
+          <span>{t('Type')}</span>
+          <select ref={typeRef} value={kind} onChange={(e) => pickKind(e.target.value)} className={inputCls}>
             {Object.entries(KIND_INFO).map(([k, v]) => (
               <option key={k} value={k}>
                 {v.label}
@@ -484,7 +543,7 @@ function AddList({ onAdded }) {
           </select>
         </label>
         <label className="space-y-1 text-xs text-zinc-600 dark:text-zinc-300">
-          <span>Name</span>
+          <span>{t('Name')}</span>
           <input
             value={name}
             onChange={(e) => setName(e.target.value)}
@@ -515,7 +574,7 @@ function AddList({ onAdded }) {
         )}
         {info.apiKey && (
           <label className="space-y-1 text-xs text-zinc-600 dark:text-zinc-300">
-            <span>API key (optional)</span>
+            <span>{t('API key (optional)')}</span>
             <input
               type="password"
               autoComplete="off"
@@ -527,18 +586,19 @@ function AddList({ onAdded }) {
         )}
         {kind === 'csv' && (
           <label className="space-y-1 text-xs text-zinc-600 dark:text-zinc-300">
-            <span>Export file</span>
+            <span>{t('Export file')}</span>
             <input
               type="file"
               accept=".csv,text/csv"
-              onChange={(e) => setFile(e.target.files?.[0] || null)}
+              onChange={(e) => { setFile(e.target.files?.[0] || null); setError(null); }}
               className="block text-sm text-zinc-700 dark:text-zinc-300"
             />
+            {error && <span className="block text-red-600 dark:text-red-400">{error}</span>}
           </label>
         )}
         {(info.shelves || info.shelfHelp) && (
           <label className="space-y-1 text-xs text-zinc-600 dark:text-zinc-300">
-            <span>{info.shelfName || 'Shelf'}</span>
+            <span>{info.shelfName || t('Shelf')}</span>
             {info.shelves ? (
               <select value={shelf} onChange={(e) => setShelf(e.target.value)} className={inputCls}>
                 {info.shelves.map((s) => (
@@ -558,7 +618,7 @@ function AddList({ onAdded }) {
       <div className="flex items-center gap-4 text-sm text-zinc-700 dark:text-zinc-300">
         <label className="flex items-center gap-1.5">
           <input type="checkbox" checked={wantEbook} onChange={(e) => setWantEbook(e.target.checked)} />
-          Want ebook
+          {t('Want ebook')}
         </label>
         <label className="flex items-center gap-1.5">
           <input
@@ -566,14 +626,13 @@ function AddList({ onAdded }) {
             checked={wantAudiobook}
             onChange={(e) => setWantAudiobook(e.target.checked)}
           />
-          Want audiobook
+          {t('Want audiobook')}
         </label>
         <span className="flex-1" />
         <button type="submit" className={primaryCls} disabled={busy || !(wantEbook || wantAudiobook)}>
-          {busy ? 'Adding...' : 'Add list'}
+          {busy ? t('Adding…') : t('Add list')}
         </button>
       </div>
-      {error && <p className="text-xs text-red-600 dark:text-red-400">{error}</p>}
     </form>
   );
 }

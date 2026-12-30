@@ -23,11 +23,14 @@ from dataclasses import dataclass, field
 import httpx
 
 from ..download.base import SettingField, setting
+from ..words import tr
 
 __all__ = ["Message", "SettingField", "describe_error", "message_for", "setting", "PROBLEM_EVENTS"]
 
 # Events that mean something went wrong; channels with a priority send these louder.
-PROBLEM_EVENTS = frozenset({"import_failed", "grab_failed", "grab_failed_digest", "library_audit_alert"})
+PROBLEM_EVENTS = frozenset(
+    {"import_failed", "grab_failed", "grab_failed_digest", "indexer_paused", "library_audit_alert"}
+)
 
 
 @dataclass(frozen=True)
@@ -72,14 +75,14 @@ def describe_error(label: str, e: Exception) -> str:
     if isinstance(e, httpx.HTTPStatusError):
         code = e.response.status_code
         if code in (401, 403):
-            return f"{label} refused the key or password (HTTP {code})."
+            return tr("{channel} refused the key or password (HTTP {status}).", channel=label, status=code)
         if code == 404:
-            return f"{label} answered 404: check the address, name or id."
-        return f"{label} answered HTTP {code}."
+            return tr("{channel} answered 404: check the address, name or id.", channel=label)
+        return tr("{channel} answered HTTP {status}.", channel=label, status=code)
     if isinstance(e, httpx.TimeoutException):
-        return f"{label} did not answer in time."
+        return tr("{channel} did not answer in time.", channel=label)
     if isinstance(e, httpx.HTTPError):
-        return f"Could not reach {label} ({type(e).__name__})."
+        return tr("Could not reach {channel} ({reason}).", channel=label, reason=type(e).__name__)
     return str(e) or type(e).__name__
 
 

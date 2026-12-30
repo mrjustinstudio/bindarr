@@ -1,11 +1,23 @@
 import { Link } from 'react-router';
+import { withBase } from '../api.js';
+import { useIsAdmin } from '../me.js';
+import { Bookmark, Check, LoaderCircle, Search, Square } from 'lucide-react';
+import { N, labels, t } from '../i18n.js';
+
+// The words shown for a book's status (the codes stay as they are).
+const STATUS_WORDS = labels({
+  wanted: N('wanted'),
+  downloading: N('downloading'),
+  downloaded: N('downloaded'),
+  missing: N('missing'),
+});
 
 /**
  * Cover-grid card used by media tabs and the author detail page.
  *
  * Props:
  *   book        — BookOut shape from the API
- *   format      — 'ebook' | 'audiobook' | 'comic' | 'magazine' | null
+ *   format      — 'ebook' | 'audiobook' | 'comic' | 'magazine' | 'manga' | null
  *                 Determines which `has_<format>` indicator drives the
  *                 status pill. When null, falls back to book.status.
  *   showAuthor  — render the author line under the title (default true)
@@ -20,17 +32,24 @@ export default function BookCard({
   format = null,
   showAuthor = true,
   onClick,
-  onToggleMonitor,
-  onSearch,
+  onToggleMonitor: onToggleMonitorProp,
+  onSearch: onSearchProp,
   searchBusy,
-  onRemove,
+  onRemove: onRemoveProp,
   selected,
-  onToggleSelect,
+  onToggleSelect: onToggleSelectProp,
 }) {
+  // Users browse read-only: no monitor pin, search, remove or select.
+  const admin = useIsAdmin();
+  const onToggleMonitor = admin ? onToggleMonitorProp : undefined;
+  const onSearch = admin ? onSearchProp : undefined;
+  const onRemove = admin ? onRemoveProp : undefined;
+  const onToggleSelect = admin ? onToggleSelectProp : undefined;
   const has =
     format === 'audiobook' ? book.has_audiobook
     : format === 'comic' ? book.has_comic
     : format === 'magazine' ? book.has_magazine
+    : format === 'manga' ? book.has_manga
     : format === 'ebook' ? book.has_ebook
     : null;
 
@@ -46,10 +65,10 @@ export default function BookCard({
       {onToggleSelect && (
         <button
           onClick={(e) => { e.stopPropagation(); onToggleSelect(); }}
-          title={selected ? 'Deselect' : 'Select'}
+          title={selected ? t('Deselect') : t('Select')}
           className={`absolute top-1.5 left-1.5 z-10 p-1 rounded-md backdrop-blur-xs transition ${
             selected
-              ? 'bg-teal-600/90 text-white hover:bg-teal-700/90 dark:bg-teal-500/90 dark:hover:bg-teal-400/90'
+              ? 'bg-teal-600/90 text-white hover:bg-teal-700/90 dark:bg-teal-600/90 dark:hover:bg-teal-700/90'
               : 'bg-black/40 text-white opacity-0 group-hover:opacity-100 hover:bg-black/60'
           }`}
         >
@@ -59,10 +78,10 @@ export default function BookCard({
       {onToggleMonitor && (
         <button
           onClick={(e) => { e.stopPropagation(); onToggleMonitor(); }}
-          title={book.monitored ? 'Unmonitor this book' : 'Monitor this book'}
+          title={book.monitored ? t('Unmonitor this book') : t('Monitor this book')}
           className={`absolute top-1.5 right-1.5 z-10 p-1 rounded-md backdrop-blur-xs transition ${
             book.monitored
-              ? 'bg-teal-600/90 text-white hover:bg-teal-700/90 dark:bg-teal-500/90 dark:hover:bg-teal-400/90'
+              ? 'bg-teal-600/90 text-white hover:bg-teal-700/90 dark:bg-teal-600/90 dark:hover:bg-teal-700/90'
               : 'bg-black/40 text-white opacity-0 group-hover:opacity-100 hover:bg-black/60'
           }`}
         >
@@ -73,7 +92,7 @@ export default function BookCard({
         <button
           onClick={(e) => { e.stopPropagation(); onSearch(); }}
           disabled={searchBusy}
-          title="Search Prowlarr now (auto-grab eligibility check)"
+          title={t('Search Prowlarr now (auto-grab eligibility check)')}
           // Tucked under the monitor pin (or top-right if no monitor button).
           className={`absolute ${onToggleMonitor ? 'top-9 right-1.5' : 'top-1.5 right-1.5'} z-10 p-1 rounded-md bg-black/40 text-white backdrop-blur-xs opacity-0 group-hover:opacity-100 hover:bg-black/60 disabled:opacity-50 transition`}
         >
@@ -81,10 +100,10 @@ export default function BookCard({
         </button>
       )}
       {book.cover_url ? (
-        <img src={book.cover_url} alt="" className="w-full aspect-[2/3] object-cover" />
+        <img src={withBase(book.cover_url)} alt="" className="w-full aspect-[2/3] object-cover" />
       ) : (
-        <div className="w-full aspect-[2/3] bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center text-zinc-400 dark:text-zinc-500 text-xs">
-          No cover
+        <div className="w-full aspect-[2/3] bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center text-zinc-600 dark:text-zinc-400 text-xs">
+          {t('No cover')}
         </div>
       )}
       <div className="p-2">
@@ -105,14 +124,14 @@ export default function BookCard({
               ? 'bg-teal-100 text-teal-800 dark:bg-teal-900/50 dark:text-teal-300'
               : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300'
           }`}>
-            {has ? 'have' : book.status}
+            {has ? t('have') : (Object.hasOwn(STATUS_WORDS, book.status) ? STATUS_WORDS[book.status] : book.status)}
           </span>
           {onRemove && (
             <button
               onClick={(e) => { e.stopPropagation(); onRemove(); }}
-              className="text-xs text-zinc-500 hover:text-red-600 dark:text-zinc-500 dark:hover:text-red-400 opacity-0 group-hover:opacity-100 transition"
+              className="text-xs text-zinc-500 hover:text-red-600 dark:text-zinc-400 dark:hover:text-red-400 opacity-0 group-hover:opacity-100 transition"
             >
-              Remove
+              {t('Remove')}
             </button>
           )}
         </div>
@@ -122,48 +141,19 @@ export default function BookCard({
 }
 
 function SearchIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="11" cy="11" r="8" />
-      <line x1="21" y1="21" x2="16.65" y2="16.65" />
-    </svg>
-  );
+  return <Search size={14} aria-hidden="true" />;
 }
 
 function SpinnerIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="animate-spin">
-      <line x1="12" y1="2" x2="12" y2="6" />
-      <line x1="12" y1="18" x2="12" y2="22" />
-      <line x1="4.93" y1="4.93" x2="7.76" y2="7.76" />
-      <line x1="16.24" y1="16.24" x2="19.07" y2="19.07" />
-      <line x1="2" y1="12" x2="6" y2="12" />
-      <line x1="18" y1="12" x2="22" y2="12" />
-      <line x1="4.93" y1="19.07" x2="7.76" y2="16.24" />
-      <line x1="16.24" y1="7.76" x2="19.07" y2="4.93" />
-    </svg>
-  );
+  return <LoaderCircle size={14} className="animate-spin" aria-hidden="true" />;
 }
 
 function BookmarkIcon({ filled }) {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill={filled ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
-    </svg>
-  );
+  return <Bookmark size={14} fill={filled ? 'currentColor' : 'none'} aria-hidden="true" />;
 }
 
 function CheckIcon({ checked }) {
-  if (checked) {
-    return (
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-        <polyline points="20 6 9 17 4 12" />
-      </svg>
-    );
-  }
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="3" y="3" width="18" height="18" rx="3" ry="3" />
-    </svg>
-  );
+  return checked
+    ? <Check size={14} strokeWidth={3} aria-hidden="true" />
+    : <Square size={14} aria-hidden="true" />;
 }

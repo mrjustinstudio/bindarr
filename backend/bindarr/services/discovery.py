@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 from .. import metadata
 from ..metadata import BookCandidate, find_author_works
 from ..models import Author, Book, BookStatus, MediaFormat, Series
-from . import book_status, knobs
+from . import author_monitor, book_status, knobs
 from .dates import parse_partial_date
 from .matching import same_title, wanted_language
 
@@ -123,6 +123,7 @@ async def refresh_author_books(session: Session, author: Author) -> list[Book]:
 
     added: list[Book] = []
     for cand in new_candidates:
+        published = parse_partial_date(cand.published_date)
         book = Book(
             title=cand.title,
             author_id=author.id,
@@ -135,8 +136,10 @@ async def refresh_author_books(session: Session, author: Author) -> list[Book]:
             language=cand.language,
             page_count=cand.page_count,
             series_position=cand.series_position,
-            monitored=True,
+            published_date=published,
+            monitored=author_monitor.monitor_new_book(author, published),
             status=BookStatus.WANTED,
+            search_hold=author.search_hold,
         )
         session.add(book)
         added.append(book)
@@ -160,6 +163,16 @@ async def refresh_series_books(session: Session, series: Series) -> dict:
     """
     if series.author is None:
         return {"added": [], "linked": []}
+    # Manga list volumes from AniList / MangaDex; magazines find their
+    # issues in the indexers.
+    if series.kind == "manga":
+        from . import manga
+
+        return await manga.refresh(session, series)
+    if series.kind == "magazine":
+        from . import magazines
+
+        return await magazines.refresh(session, series)
 
     series_candidates = await _series_candidates(series)
 
@@ -206,6 +219,7 @@ async def refresh_series_books(session: Session, series: Series) -> dict:
             page_count=cand.page_count,
             monitored=True,
             status=BookStatus.WANTED,
+            search_hold=series.author.search_hold if series.author is not None else None,
             want_ebook=not comic,
             want_comic=comic,
         )

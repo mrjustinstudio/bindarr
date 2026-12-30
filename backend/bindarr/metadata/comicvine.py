@@ -27,13 +27,14 @@ from urllib.parse import urlencode
 
 import httpx
 
-from .. import runtime_config
+from .. import __version__
 from .base import BookCandidate
+from ..words import tr
 
 log = logging.getLogger(__name__)
 
 API = "https://comicvine.gamespot.com/api"
-USER_AGENT = "Bindarr/0.1.0"
+USER_AGENT = f"Bindarr/{__version__}"
 
 # ComicVine's type prefixes, as in its own ids ("4050-18166").
 VOLUME = "4050"
@@ -78,12 +79,41 @@ class ComicVineLimited(ComicVineUnavailable):
     pass
 
 
+def _key_refused(r: httpx.Response) -> bool:
+    """401, or ComicVine's own "Invalid API Key" (status_code 100)."""
+    if r.status_code == 401:
+        return True
+    try:
+        body = r.json()
+    except ValueError:
+        return False
+    return isinstance(body, dict) and body.get("status_code") == 100
+
+
 class ComicVineProvider:
     name = "comicvine"
 
+    def _may_ask(self) -> bool:
+        from ..services import key_health
+
+        return key_health.may_ask("comicvine", self.api_key)
+
+    def _answered(self, r: httpx.Response) -> bool:
+        """Note what the answer says about the key; False when it was refused."""
+        from ..services import key_health
+
+        if _key_refused(r):
+            key_health.mark_refused("comicvine", self.api_key)
+            return False
+        if r.status_code < 400:
+            key_health.mark_ok("comicvine")
+        return True
+
     @classmethod
     def from_config(cls) -> "ComicVineProvider":
-        api_key = runtime_config.get_with_fallback("comicvine_api_key")
+        from ..services import key_health
+
+        api_key = key_health.saved_key("comicvine")
         if not api_key:
             raise ComicVineUnavailable("ComicVine API key not configured")
         return cls(api_key)
@@ -104,11 +134,15 @@ class ComicVineProvider:
             "query": query,
             "limit": "30",
         }
+        if not self._may_ask():
+            return []
         try:
             async with httpx.AsyncClient(
                 timeout=15.0, headers={"User-Agent": USER_AGENT}
             ) as client:
                 r = await client.get(f"{API}/search/", params=params)
+                if not self._answered(r):
+                    return []
                 r.raise_for_status()
                 payload = r.json()
         except (httpx.HTTPError, ValueError) as e:
@@ -124,11 +158,15 @@ class ComicVineProvider:
 
     async def get(self, foreign_id: str) -> BookCandidate | None:
         params = {"api_key": self.api_key, "format": "json"}
+        if not self._may_ask():
+            return None
         try:
             async with httpx.AsyncClient(
                 timeout=15.0, headers={"User-Agent": USER_AGENT}
             ) as client:
                 r = await client.get(f"{API}/issue/{foreign_id}/", params=params)
+                if not self._answered(r):
+                    return None
                 if r.status_code == 404:
                     return None
                 r.raise_for_status()
@@ -184,10 +222,16 @@ class ComicVineProvider:
         hit = _cache.get(key) if cache else None
         if hit and hit[0] > now:
             return hit[1]
+        from ..services import key_health
+
+        if not self._may_ask():
+            raise ComicVineUnavailable(key_health.message("comicvine"))
         try:
             r = await client.get(f"{API}{path}", params={"api_key": self.api_key, **query})
         except httpx.HTTPError as e:
             raise ComicVineUnavailable("ComicVine didn't answer. Try again in a minute.") from e
+        if not self._answered(r):
+            raise ComicVineUnavailable(key_health.message("comicvine"))
         if r.status_code in (420, 429):
             raise ComicVineLimited("ComicVine's hourly limit is used up. Try again later.")
         if r.status_code == 401:
@@ -196,7 +240,7 @@ class ComicVineProvider:
             raise ComicVineNotFound("ComicVine doesn't know that one.")
         if r.status_code >= 400:
             raise ComicVineUnavailable(
-                f"ComicVine answered {r.status_code}. Try again in a minute."
+                tr("ComicVine answered {status}. Try again in a minute.", status=r.status_code)
             )
         try:
             payload = r.json()

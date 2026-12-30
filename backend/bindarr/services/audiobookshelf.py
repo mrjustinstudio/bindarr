@@ -20,6 +20,7 @@ import httpx
 
 from . import knobs
 from .kavita import map_path, parse_map
+from ..words import tr, tr_n
 
 log = logging.getLogger(__name__)
 
@@ -98,7 +99,7 @@ async def test() -> dict:
     """Settings page "Test": checks the URL and key without scanning anything."""
     cfg = configured()
     if cfg is None:
-        return {"ok": False, "error": "Audiobookshelf URL and API key are both needed"}
+        return {"ok": False, "error": tr("Audiobookshelf URL and API key are both needed")}
     url, key = cfg
     try:
         async with httpx.AsyncClient(
@@ -108,9 +109,22 @@ async def test() -> dict:
     except httpx.HTTPStatusError as e:
         code = e.response.status_code
         if code in (401, 403):
-            return {"ok": False, "error": f"Audiobookshelf refused the API key ({code})"}
-        return {"ok": False, "error": f"Audiobookshelf answered {code}"}
+            return {"ok": False, "error": tr("Audiobookshelf refused the API key ({status})", status=code)}
+        return {"ok": False, "error": tr("Audiobookshelf answered {status}", status=code)}
     except Exception as e:  # noqa: BLE001
-        return {"ok": False, "error": f"Could not reach Audiobookshelf ({type(e).__name__})"}
+        return {
+            "ok": False,
+            "error": tr("Could not reach Audiobookshelf ({reason})", reason=type(e).__name__),
+        }
     names = ", ".join(str(lib.get("name")) for lib in libs[:5])
-    return {"ok": True, "detail": f"Audiobookshelf answered; {len(libs)} libraries" + (f": {names}" if names else "")}
+    n = len(libs)
+    if names:
+        detail = tr_n(
+            n,
+            "Audiobookshelf answered; {n} library: {names}",
+            "Audiobookshelf answered; {n} libraries: {names}",
+            names=names,
+        )
+    else:
+        detail = tr_n(n, "Audiobookshelf answered; {n} library", "Audiobookshelf answered; {n} libraries")
+    return {"ok": True, "detail": detail}

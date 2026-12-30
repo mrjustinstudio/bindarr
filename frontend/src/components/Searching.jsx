@@ -1,4 +1,6 @@
+import { LoaderCircle } from 'lucide-react';
 import { SLOW_WORDS, searchingFor, useSlow } from '../searching.js';
+import { t } from '../i18n.js';
 
 // What every search shows while it runs, the same way in all our apps: a
 // spinner and "Searching…", pulsing placeholders shaped like the results,
@@ -6,16 +8,11 @@ import { SLOW_WORDS, searchingFor, useSlow } from '../searching.js';
 // words stay.
 
 export function Spinner({ className = 'size-3.5' }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className={`${className} shrink-0 motion-safe:animate-spin`}>
-      <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="3" className="opacity-25" />
-      <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
-    </svg>
-  );
+  return <LoaderCircle aria-hidden="true" className={`${className} shrink-0 motion-safe:animate-spin`} />;
 }
 
 // A spinner beside the words, for inside a button or next to a search box.
-export function Working({ children = 'Searching…' }) {
+export function Working({ children = t('Searching…') }) {
   return (
     <span className="inline-flex items-center justify-center gap-1.5">
       <Spinner />
@@ -52,7 +49,7 @@ export function SlowLine({ searching, className = '' }) {
   const slow = useSlow(searching);
   return (
     <div aria-live="polite">
-      {searching && slow && <p className={`text-sm text-zinc-600 dark:text-zinc-300 ${className}`}>{SLOW_WORDS}</p>}
+      {searching && slow && <p className={`text-sm text-zinc-600 dark:text-zinc-300 ${className}`}>{t(SLOW_WORDS)}</p>}
     </div>
   );
 }
@@ -73,7 +70,7 @@ export function SearchingReleases({ searching }) {
   return (
     <div className={searching ? 'space-y-2' : ''}>
       <div aria-live="polite" className="text-sm text-zinc-500 dark:text-zinc-400">
-        {searching && <Working>Searching indexers…</Working>}
+        {searching && <Working>{t('Searching indexers…')}</Working>}
       </div>
       <SlowLine searching={searching} />
       {searching && (

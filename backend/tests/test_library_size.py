@@ -281,7 +281,7 @@ def test_quality_profiles_split_by_cutoff(tmp_path, monkeypatch):
     with TestClient(app) as c:
         body = c.get("/api/system/stats").json()
         rows = body["quality_profiles"]
-        assert [r["format"] for r in rows] == ["ebook", "audiobook", "comic", "magazine"]
+        assert [r["format"] for r in rows] == ["ebook", "audiobook", "comic", "magazine", "manga"]
         by_fmt = {r["format"]: r for r in rows}
 
         # eBook: cutoff="epub". One epub at-or-above (1000), two below (mobi+pdf = 6000).

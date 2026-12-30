@@ -36,24 +36,25 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from .. import runtime_config
+from .. import db, users
+from ..languages import CODES
+from ..models import User
 from ..security import (
     API_KEY_RC_KEY,
     AUTH_METHOD_RC_KEY,
-    AUTH_PASSWORD_HASH_RC_KEY,
-    AUTH_USERNAME_RC_KEY,
     SESSION_COOKIE,
+    credentials_configured,
     ensure_session_secret,
     generate_api_key,
     get_auth_method,
-    credentials_configured,
     get_session_secret,
-    rotate_session_secret,
-    hash_password,
     make_session_token,
-    verify_password,
+    session_who,
     verify_session_token,
+    who,
 )
 from ..login_throttle import LoginThrottle
+from ..words import keep, tr, tr_n
 
 router = APIRouter()
 
@@ -91,16 +92,32 @@ def revoke() -> dict:
 
 
 # ---- Forms auth -------------------------------------------------------
+#
+# Accounts live in the users table (bindarr/users.py, DESIGN-RULES A8).
+# Wrong name and wrong password get the same answer, and sign-in is limited
+# per address and per name.
+
+WRONG = keep("Wrong name or password.")
 
 
 class LoginPayload(BaseModel):
-    username: str
-    password: str
+    username: str = Field(max_length=256)
+    password: str = Field(max_length=1024)
 
 
 class CredentialsPayload(BaseModel):
-    username: str = Field(min_length=1, max_length=64)
-    password: str = Field(min_length=8, max_length=256)
+    username: str = Field(min_length=1, max_length=users.MAX_NAME)
+    password: str = Field(min_length=users.MIN_PASSWORD, max_length=users.MAX_PASSWORD)
+
+
+class LanguagePayload(BaseModel):
+    # None or "" follows the browser.
+    language: str | None = Field(default=None, max_length=16)
+
+
+class PasswordPayload(BaseModel):
+    current: str = Field(max_length=1024)
+    new: str = Field(min_length=users.MIN_PASSWORD, max_length=users.MAX_PASSWORD)
 
 
 class AuthMethodPayload(BaseModel):
@@ -108,42 +125,78 @@ class AuthMethodPayload(BaseModel):
 
 
 def _auth_state(request: Request | None = None) -> dict:
-    """Snapshot of the auth surface — what mode + whether logged in."""
+    """Snapshot of the auth surface: mode, whether signed in, and as whom."""
     method = get_auth_method()
-    username = runtime_config.get(AUTH_USERNAME_RC_KEY) or ""
-    password_hash = runtime_config.get(AUTH_PASSWORD_HASH_RC_KEY) or ""
-    configured = bool(username and password_hash)
-
-    logged_in = False
-    session_user: str | None = None
+    configured = credentials_configured()
+    person = None
     if request is not None and method == "forms":
-        cookie = request.cookies.get(SESSION_COOKIE) or ""
-        if cookie:
-            secret = get_session_secret()
-            session_user = verify_session_token(cookie, secret) if secret else None
-            logged_in = bool(session_user)
-    elif method == "none":
-        # No session concept — treat all callers as "logged in" for the
-        # purpose of the UI's gate. The middleware still enforces the
-        # API-key check separately.
-        logged_in = True
-
+        person = session_who(request.cookies.get(SESSION_COOKIE) or "")
+    logged_in = method == "none" or person is not None
     return {
         "method": method,
         "configured": configured,
         # Sign-in is on but there's no account yet: the UI shows the
         # first-run "create your admin account" screen.
         "setup_required": method == "forms" and not configured,
-        # Signed-out visitors don't learn the account's name.
-        "username": username if configured and logged_in else None,
+        # Signed-out visitors don't learn anyone's name.
+        "username": person.name if person else None,
+        "role": person.role if person else (users.ADMIN if method == "none" else None),
+        "user_id": person.id if person else None,
+        # The language saved on this account; None follows the browser.
+        "language": _language_of(person.id) if person and person.id else None,
         "logged_in": logged_in,
-        "session_user": session_user,
+        "session_user": person.name if person else None,
     }
 
 
-def _set_session_cookie(response: Response, username: str, request: Request) -> None:
+def _language_of(user_id: int) -> str | None:
+    with db.SessionLocal() as session:
+        u = session.get(User, user_id)
+        return u.language if u else None
+
+
+DEVICE_COOKIE = "bindarr_device"
+DEVICE_MAX_AGE = 365 * 86400
+
+
+def _device_key(secret: str) -> str:
+    # Its own key, so a device cookie can never pass as a sign-in cookie.
+    return secret + ":device"
+
+
+def _device_subject(user: User) -> str:
+    # The session version ends the trust with a new password or a new role,
+    # and a new account reusing a deleted one's id starts at another one.
+    return f"d{user.id}.{user.session_version}"
+
+
+def _set_device_cookie(response: Response, user: User, request: Request) -> None:
+    """This browser has signed in to this account: a later sign-in from it
+    skips the wait per account name (never the wait per address), so someone
+    guessing at the name can't keep the owner out."""
+    token = make_session_token(_device_subject(user), _device_key(ensure_session_secret()),
+                               max_age=DEVICE_MAX_AGE)
+    response.set_cookie(DEVICE_COOKIE, token, httponly=True, samesite="lax", max_age=DEVICE_MAX_AGE,
+                        secure=request.url.scheme == "https", path="/")
+
+
+def _known_device(request: Request, session, name: str) -> bool:
+    """True when this browser carries a device cookie for the account `name`."""
+    secret = get_session_secret()
+    token = request.cookies.get(DEVICE_COOKIE) or ""
+    if not secret or not token:
+        return False
+    subj = verify_session_token(token, _device_key(secret))
+    u = users.by_name(session, name)
+    return bool(subj and u is not None and subj == _device_subject(u))
+
+
+def _set_session_cookie(response: Response, user: User, request: Request) -> None:
+    _set_device_cookie(response, user, request)
     secret = ensure_session_secret()
-    token = make_session_token(username, secret)
+    with db.SessionLocal() as session:
+        sid = users.start_sign_in(session, user.id)
+    token = make_session_token(users.subject(user, sid), secret)
     response.set_cookie(
         SESSION_COOKIE,
         token,
@@ -165,13 +218,45 @@ def _throttle(request: Request) -> LoginThrottle:
     return throttle
 
 
+def _name_throttle(request: Request) -> LoginThrottle:
+    """Wrong passwords per account name, wherever they come from."""
+    throttle = getattr(request.app.state, "name_throttle", None)
+    if throttle is None:
+        # Guesses spread over many addresses at one account: ten free, then a
+        # wait that doubles to at most a minute (never a lock-out).
+        throttle = request.app.state.name_throttle = LoginThrottle(free=10, cap=60)
+    return throttle
+
+
 def _client(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
+def _too_many(wait: int) -> HTTPException:
+    if wait < 60:
+        detail = tr_n(
+            max(1, wait),
+            "Too many wrong tries. Try again in {n} second.",
+            "Too many wrong tries. Try again in {n} seconds.",
+        )
+    else:
+        detail = tr_n(
+            max(1, (wait + 59) // 60),
+            "Too many wrong tries. Try again in {n} minute.",
+            "Too many wrong tries. Try again in {n} minutes.",
+        )
+    return HTTPException(status_code=429, detail=detail, headers={"Retry-After": str(wait)})
+
+
+def _user_error(e: Exception) -> HTTPException:
+    if isinstance(e, LookupError):
+        return HTTPException(status_code=404, detail=str(e))
+    return HTTPException(status_code=422, detail=str(e))
+
+
 @router.get("/auth/status")
 async def auth_status(request: Request) -> dict:
-    """UI bootstrap — what mode are we in, are we logged in?
+    """UI bootstrap: what mode are we in, are we signed in, and as whom.
 
     Always reachable; the middleware lists this in `_ALWAYS_OPEN_PREFIXES`.
     """
@@ -182,114 +267,159 @@ async def auth_status(request: Request) -> dict:
 async def setup(payload: CredentialsPayload, request: Request, response: Response) -> dict:
     """First run: create the admin account and sign in.
 
-    Always reachable, but only while sign-in is on and no account exists;
-    after that it refuses, so it can't be used to replace the account.
+    Always reachable, but only while sign-in is on and no admin exists;
+    after that it refuses, so it can't be used to take over.
     """
     if get_auth_method() != "forms" or credentials_configured():
         raise HTTPException(status_code=409, detail="The account already exists. Sign in instead.")
-    if not payload.username.strip():
-        raise HTTPException(status_code=422, detail="Choose a username.")
-    runtime_config.set_(AUTH_USERNAME_RC_KEY, payload.username.strip())
-    runtime_config.set_(AUTH_PASSWORD_HASH_RC_KEY, hash_password(payload.password))
-    runtime_config.set_(AUTH_METHOD_RC_KEY, "forms")
-    _set_session_cookie(response, payload.username.strip(), request)
-    return {"configured": True, "username": payload.username.strip(), "logged_in": True}
+    with db.SessionLocal() as session:
+        try:
+            u = users.add_user(session, users.Who(None, payload.username.strip(), users.ADMIN),
+                               payload.username, payload.password, users.ADMIN)
+        except users.UserError as e:
+            raise _user_error(e) from e
+        runtime_config.set_(AUTH_METHOD_RC_KEY, "forms")
+        _set_session_cookie(response, u, request)
+        return {"configured": True, "username": u.username, "role": u.role, "logged_in": True}
 
 
 @router.post("/auth/login")
 async def login(payload: LoginPayload, request: Request, response: Response) -> dict:
-    """Submit username + password; on success, set the session cookie.
+    """Submit name + password; on success, set the session cookie.
 
-    Always reachable. Forms auth must be configured (credentials saved
-    via /auth/credentials and method set to forms) for login to succeed.
+    Always reachable. Wrong name and wrong password get the same answer.
+    Limited per address and per name; a browser that signed in to the account
+    before (its device cookie) skips the wait per name.
     """
     if get_auth_method() != "forms":
-        raise HTTPException(status_code=400, detail="Forms auth is not enabled")
+        raise HTTPException(status_code=400, detail="Sign-in is turned off.")
+    if not credentials_configured():
+        raise HTTPException(status_code=400, detail="Create the admin account first.")
 
-    stored_username = runtime_config.get(AUTH_USERNAME_RC_KEY) or ""
-    stored_hash = runtime_config.get(AUTH_PASSWORD_HASH_RC_KEY) or ""
-    if not stored_username or not stored_hash:
-        raise HTTPException(status_code=400, detail="No credentials configured")
-
-    wait = _throttle(request).retry_after(_client(request))
+    client = _client(request)
+    name_key = "name:" + payload.username.strip().lower()
+    with db.SessionLocal() as session:
+        # A browser that signed in to this account before skips the name's
+        # wait and doesn't add to it; the wait per address always applies.
+        known = _known_device(request, session, payload.username)
+    wait = _throttle(request).retry_after(client)
+    if not known:
+        wait = max(wait, _name_throttle(request).retry_after(name_key))
     if wait:
-        minutes = max(1, (wait + 59) // 60)
-        raise HTTPException(
-            status_code=429,
-            detail=f"Too many wrong passwords. Try again in {minutes} minute{'s' if minutes != 1 else ''}.",
-            headers={"Retry-After": str(wait)},
-        )
+        raise _too_many(wait)
 
-    # Constant-time username compare so timing doesn't leak
-    # whether the username matched. Same on password.
-    import hmac as _hmac
-    name_ok = _hmac.compare_digest(payload.username.encode(), stored_username.encode())
-    pass_ok = verify_password(payload.password, stored_hash) if name_ok else False
-    # Run verify_password on a fake hash when name_ok is False so the
-    # timing of failed attempts is roughly comparable. The fake hash
-    # uses a single iteration to keep it fast — we don't care about
-    # the result.
-    if not name_ok:
-        verify_password("dummy", "pbkdf2_sha256$1$00$00")
-    if not (name_ok and pass_ok):
-        _throttle(request).failed(_client(request))
-        raise HTTPException(status_code=401, detail="Invalid credentials")
-
-    _throttle(request).succeeded(_client(request))
-    _set_session_cookie(response, stored_username, request)
-    return {"logged_in": True, "username": stored_username}
+    with db.SessionLocal() as session:
+        u = users.authenticate(session, payload.username, payload.password)
+        if u is None:
+            _throttle(request).failed(client)
+            if not known:
+                _name_throttle(request).failed(name_key)
+            raise HTTPException(status_code=401, detail=tr(WRONG))
+        _throttle(request).succeeded(client)
+        if not known:
+            # From a known browser the name's count stays: whoever was
+            # guessing at it elsewhere doesn't get a fresh start.
+            _name_throttle(request).succeeded(name_key)
+        _set_session_cookie(response, u, request)
+        return {"logged_in": True, "username": u.username, "role": u.role}
 
 
 @router.post("/auth/logout")
-async def logout(response: Response) -> dict:
-    """Clear the session cookie. Goes through the auth gate so an
-    unauth request can't be used to clobber the cookie."""
+async def logout(request: Request, response: Response) -> dict:
+    """Sign out this browser: its sign-in ends on the server (a copy of the
+    cookie stops working too) and the cookie is cleared. Other browsers stay
+    signed in. Goes through the auth gate so an unauth request can't be used
+    to clobber the cookie."""
+    secret = get_session_secret()
+    subj = verify_session_token(request.cookies.get(SESSION_COOKIE) or "", secret) if secret else None
+    if subj:
+        with db.SessionLocal() as session:
+            users.end_sign_in(session, subj)
     response.delete_cookie(SESSION_COOKIE, path="/")
     return {"logged_in": False}
 
 
+@router.post("/auth/password")
+async def change_password(payload: PasswordPayload, request: Request, response: Response) -> dict:
+    """My account: change your own password. Ends your other sessions; this
+    browser gets a fresh cookie and stays signed in."""
+    me = who(request)
+    if me.id is None:
+        raise HTTPException(status_code=400, detail="Sign in to change your password.")
+    with db.SessionLocal() as session:
+        try:
+            u = users.change_own_password(session, me.id, payload.current, payload.new)
+        except (users.UserError, LookupError) as e:
+            raise _user_error(e) from e
+        _set_session_cookie(response, u, request)
+        return {"ok": True}
+
+
+@router.put("/auth/language")
+async def set_language(payload: LanguagePayload, request: Request) -> dict:
+    """My account: the language your pages come in, kept on your account.
+    Empty follows the browser. With sign-in off there's no account, and the
+    page keeps the choice on that device instead."""
+    code = (payload.language or "").strip() or None
+    if code is not None and code not in CODES:
+        raise HTTPException(status_code=422, detail="Bindarr doesn't come in that language.")
+    me = who(request)
+    if me.id is None:
+        raise HTTPException(status_code=400, detail="Sign in to save a language on your account.")
+    with db.SessionLocal() as session:
+        u = session.get(User, me.id)
+        if u is None:
+            raise HTTPException(status_code=404, detail="No such user.")
+        u.language = code
+        session.commit()
+        return {"language": u.language}
+
+
 @router.post("/auth/credentials")
 async def set_credentials(payload: CredentialsPayload, request: Request, response: Response) -> dict:
-    """Set or change the username + password.
+    """Settings > Security: set the signed-in admin's name and password, or
+    make the first admin while sign-in is still off.
 
-    First-time setup is allowed when forms auth is currently disabled
-    (the middleware lets the request through under method=none + no
-    API key). Once forms is enabled, the existing session cookie or
-    API key is required to change credentials.
-
-    Every session signed in before ends here (the session secret is
-    replaced), so a cookie copied from another browser stops working.
-    The caller gets a fresh cookie, so their own page stays signed in.
+    That account's other sessions end (its session version goes up); the
+    caller gets a fresh cookie, so their own page stays signed in.
     """
-    runtime_config.set_(AUTH_USERNAME_RC_KEY, payload.username)
-    runtime_config.set_(AUTH_PASSWORD_HASH_RC_KEY, hash_password(payload.password))
-    rotate_session_secret()
-    # Mint a session cookie only if forms is the chosen mode — when
-    # method=none the cookie is meaningless.
-    if get_auth_method() == "forms":
-        _set_session_cookie(response, payload.username, request)
-    return {"configured": True, "username": payload.username}
+    me = who(request)
+    with db.SessionLocal() as session:
+        try:
+            target = session.get(User, me.id) if me.id is not None else None
+            if target is None:
+                admins = [u for u in users.list_users(session) if u.role == users.ADMIN]
+                target = admins[0] if admins else None
+            if target is None:
+                u = users.add_user(session, me, payload.username, payload.password, users.ADMIN)
+            else:
+                users.rename(session, me, target.id, payload.username)
+                u = users.reset_password(session, me, target.id, payload.password)
+        except (users.UserError, LookupError) as e:
+            raise _user_error(e) from e
+        if get_auth_method() == "forms":
+            _set_session_cookie(response, u, request)
+        return {"configured": True, "username": u.username}
 
 
 @router.put("/auth/method")
 async def set_auth_method(payload: AuthMethodPayload, request: Request, response: Response) -> dict:
-    """Switch between auth modes.
+    """Switch between sign-in on (forms) and off.
 
-    Enabling forms requires credentials to already be configured —
-    the UI flow is "save credentials, then enable" and the endpoint
-    refuses out-of-order requests.
+    Turning it on needs an admin account first. The person who pressed the
+    button stays signed in.
     """
     if payload.method == "forms":
-        username = runtime_config.get(AUTH_USERNAME_RC_KEY) or ""
-        pw_hash = runtime_config.get(AUTH_PASSWORD_HASH_RC_KEY) or ""
-        if not username or not pw_hash:
-            raise HTTPException(
-                status_code=400,
-                detail="Configure a username + password before enabling forms auth.",
-            )
-        ensure_session_secret()
-        # Keep the operator logged in across the mode flip — they're
-        # the one who pressed the button.
-        _set_session_cookie(response, username, request)
+        with db.SessionLocal() as session:
+            me = who(request)
+            u = session.get(User, me.id) if me.id is not None else None
+            if u is None:
+                u = next((x for x in users.list_users(session) if x.role == users.ADMIN), None)
+            if u is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Make an admin account (name and password) before turning sign-in on.",
+                )
+            _set_session_cookie(response, u, request)
     runtime_config.set_(AUTH_METHOD_RC_KEY, payload.method)
     return {"method": payload.method}

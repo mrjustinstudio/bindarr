@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { onceShown } from './searching.js';
+import { getJSON } from './api.js';
 
 /**
  * Debounced book search with abort + a small in-memory LRU cache.
@@ -100,9 +101,7 @@ export function useSearch({ query, format, minLength = 2, debounceMs = 300 }) {
       const params = new URLSearchParams({ q: trimmed });
       if (format) params.set('format', format);
       try {
-        const r = await fetch(`/api/search?${params.toString()}`, { signal: ctrl.signal });
-        if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
-        const data = await r.json();
+        const data = await getJSON(`/search?${params.toString()}`, { signal: ctrl.signal });
         const list = data.results || [];
         cacheSet(cacheKey, list);
         show(list, null);

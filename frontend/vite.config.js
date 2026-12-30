@@ -5,6 +5,9 @@ import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  // Relative asset links: index.html's <base href> (set by the server to the
+  // URL base) decides where they resolve, so one build serves any sub-path.
+  base: './',
   server: {
     port: 5173,
     proxy: {

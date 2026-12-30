@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
-import { getJSON, patchJSON, postJSON } from '../api.js';
+import { getJSON, patchJSON, postJSON, withBase } from '../api.js';
 import { formatBytes } from '../format.js';
 import BookCard from '../components/BookCard.jsx';
 import BookDrawer from '../components/BookDrawer.jsx';
@@ -8,32 +8,52 @@ import RecentActivity from '../components/RecentActivity.jsx';
 import EditableName from '../components/EditableName.jsx';
 import { Working } from '../components/Searching.jsx';
 import { usePageTitle } from '../usePageTitle.js';
+import { toast, toastError } from '../feedback.js';
+import { Bone, BookIcon, Empty, ErrorCard, Loading } from '../components/states.jsx';
+import { useIsAdmin } from '../me.js';
+import FolderPicker from '../components/FolderPicker.jsx';
+import { heldNote } from '../searchHeld.js';
+import { N, labels, t, tp } from '../i18n.js';
 
-const FORMAT_KEYS = ['ebook', 'audiobook', 'comic', 'magazine'];
-const FORMAT_LABELS = {
-  ebook: 'eBook',
-  audiobook: 'Audiobook',
-  comic: 'Comic',
-  magazine: 'Magazine',
-};
+const FORMAT_KEYS = ['ebook', 'audiobook', 'comic', 'manga', 'magazine'];
+// Format names as shown on the stats and filter chips (plural).
+const FORMAT_PLURALS = labels({
+  ebook: N('eBooks'),
+  audiobook: N('Audiobooks'),
+  comic: N('Comics'),
+  magazine: N('Magazines'),
+  manga: N('Mangas'),
+});
 
+
+// Monitor options (backend: services/author_monitor.py). Choosing one sets
+// every existing book of this author and the rule for books found later.
+const MONITOR_OPTIONS = [
+  { value: 'all', label: N('All books') },
+  { value: 'future', label: N('Future books') },
+  { value: 'missing', label: N('Missing books') },
+  { value: 'none', label: N('None') },
+];
+const MONITOR_HELP = N('Which of this author’s books Bindarr looks for. Changing it updates every book of this author.');
 export default function AuthorDetail() {
   const { id } = useParams();
+  // Users browse read-only: no monitor option, refresh, search or select.
+  const admin = useIsAdmin();
   const [author, setAuthor] = useState(null);
   usePageTitle(author?.name || null);
   const [books, setBooks] = useState([]);
-  const [error, setError] = useState(null);
+  // author stays null until the first load answers (placeholders); a
+  // failed first load shows the error card, a failed reload a toast.
+  const [loadError, setLoadError] = useState(null);
+  const loaded = useRef(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [refreshResult, setRefreshResult] = useState(null);
   const [searchingWanted, setSearchingWanted] = useState(false);
-  const [searchResult, setSearchResult] = useState(null);
   // Multi-select on the books grid for bulk monitor/unmonitor.
   // Mirrors the Wanted page pattern: clicking a card's checkbox
   // toggles selection; sticky toolbar shows aggregate actions; ESC
   // clears.
   const [selectedBookIds, setSelectedBookIds] = useState(new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
-  const [bulkResult, setBulkResult] = useState(null);
 
   // Books that still want at least one format. The bulk-search endpoint
   // re-checks eligibility server-side, but we use this list to gate the
@@ -45,13 +65,13 @@ export default function AuthorDetail() {
   async function searchWanted() {
     if (wantedBookIds.length === 0) return;
     setSearchingWanted(true);
-    setSearchResult(null);
     try {
       const result = await postJSON('/wanted/bulk/search', { book_ids: wantedBookIds });
-      setSearchResult(result);
+      if (result?.skipped) toast.info(summarizeSearch(result));
+      else toast(summarizeSearch(result));
       await load();
     } catch (e) {
-      setError(e.message);
+      toastError(e);
     } finally {
       setSearchingWanted(false);
     }
@@ -70,34 +90,48 @@ export default function AuthorDetail() {
       ]);
       setAuthor(a);
       setBooks(bs);
+      loaded.current = true;
+      setLoadError(null);
     } catch (e) {
-      setError(e.message);
+      if (loaded.current) toastError(e);
+      else setLoadError(e);
     }
   }
 
+  function retryLoad() {
+    setLoadError(null);
+    load();
+  }
+
   useEffect(() => {
+    // Another author's page: start again from placeholders.
+    loaded.current = false;
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
-  async function toggleMonitor() {
+  async function setMonitorOption(option) {
     try {
-      const next = await patchJSON(`/authors/${id}`, { monitored: !author.monitored });
+      const next = await postJSON(`/authors/${id}/monitor`, { option });
       setAuthor(next);
+      const label = MONITOR_OPTIONS.find((o) => o.value === option)?.label;
+      toast(t('Monitoring: {option}.', { option: label ? t(label) : option }));
+      await load();
     } catch (e) {
-      setError(e.message);
+      toastError(e);
     }
   }
 
   async function refresh() {
     setRefreshing(true);
-    setRefreshResult(null);
     try {
       const data = await postJSON(`/authors/${id}/refresh`, {});
-      setRefreshResult(data);
+      toast(data?.added > 0
+        ? tp(data.added, 'Refreshed: added {n} new book.', 'Refreshed: added {n} new books.')
+        : t('Refreshed: no new books found.'));
       await load();
     } catch (e) {
-      setError(e.message);
+      toastError(e);
     } finally {
       setRefreshing(false);
     }
@@ -109,7 +143,7 @@ export default function AuthorDetail() {
       setBooks((bs) => bs.map((b) => (b.id === book.id ? next : b)));
       if (activeBook?.id === book.id) setActiveBook(next);
     } catch (e) {
-      setError(e.message);
+      toastError(e);
     }
   }
 
@@ -120,21 +154,20 @@ export default function AuthorDetail() {
       else next.add(bookId);
       return next;
     });
-    setBulkResult(null);
   }
 
   async function bulkBookMonitor(monitored) {
     if (selectedBookIds.size === 0) return;
     setBulkBusy(true);
-    setBulkResult(null);
     try {
       const path = monitored ? '/wanted/bulk/monitor' : '/wanted/bulk/unmonitor';
       const result = await postJSON(path, { book_ids: [...selectedBookIds] });
-      setBulkResult({ monitored, ...result });
+      const counts = { updated: result.updated, requested: result.requested };
+      toast(monitored ? t('Monitored {updated} of {requested}.', counts) : t('Unmonitored {updated} of {requested}.', counts));
       setSelectedBookIds(new Set());
       await load();
     } catch (e) {
-      setError(e.message);
+      toastError(e);
     } finally {
       setBulkBusy(false);
     }
@@ -226,15 +259,39 @@ export default function AuthorDetail() {
   }, [books, activeFormats, sort, wantedOnly, textFilter]);
 
   if (!author) {
-    if (error) return <p className="text-sm text-red-600 dark:text-red-400">{error}</p>;
-    return <p className="text-sm text-zinc-500 dark:text-zinc-400">Loading…</p>;
+    if (loadError?.status === 404) {
+      return (
+        <Empty title={t('This author isn’t here any more.')} action={{ to: '/authors', label: t('Back to authors') }}>
+          {t('It may have been deleted, or its last book removed.')}
+        </Empty>
+      );
+    }
+    if (loadError) {
+      return (
+        <div className="space-y-4">
+          <ErrorCard error={loadError} onRetry={retryLoad} title={t('Couldn’t load this author.')} />
+          <Link to="/authors" className="text-sm text-zinc-500 hover:text-teal-700 dark:text-zinc-400 dark:hover:text-teal-300">
+            {t('← All authors')}
+          </Link>
+        </div>
+      );
+    }
+    return (
+      <div className="space-y-6">
+        <div className="rounded-lg border border-zinc-200 bg-white p-4 space-y-3 dark:border-zinc-800 dark:bg-zinc-900">
+          <Bone className="h-7 w-56" />
+          <Bone className="h-4 w-72 max-w-full" />
+        </div>
+        <Loading shape="cards" label={t('Loading this author')} />
+      </div>
+    );
   }
 
   return (
     <div className="space-y-6">
       <div className="text-sm">
         <Link to="/authors" className="text-zinc-500 hover:text-teal-700 dark:text-zinc-400 dark:hover:text-teal-300">
-          ← All authors
+          {t('← All authors')}
         </Link>
       </div>
 
@@ -252,97 +309,89 @@ export default function AuthorDetail() {
                 }}
               />
               <div className="mt-2 flex items-center gap-3 flex-wrap text-sm text-zinc-600 dark:text-zinc-300">
-                <Stat label="Books" value={stats.total} />
-                <Stat label="Monitored" value={stats.monitored} />
+                <Stat label={t('Books')} value={stats.total} />
+                <Stat label={t('Monitored')} value={stats.monitored} />
                 {author.size_bytes > 0 && (
-                  <Stat label="On disk" value={formatBytes(author.size_bytes)} accent />
+                  <Stat label={t('On disk')} value={formatBytes(author.size_bytes)} accent />
                 )}
                 {FORMAT_KEYS.map((f) =>
                   formatCounts[f].have > 0 ? (
-                    <Stat key={f} label={`${FORMAT_LABELS[f]}s`} value={formatCounts[f].have} accent />
+                    <Stat key={f} label={FORMAT_PLURALS[f]} value={formatCounts[f].have} accent />
                   ) : null,
                 )}
               </div>
+              {admin && (
+                <div className="mt-2">
+                  <FolderPicker
+                    value={author.library_folder_id}
+                    onChange={async (v) => {
+                      try {
+                        setAuthor(await patchJSON(`/authors/${author.id}`, { library_folder_id: v }));
+                      } catch (e) {
+                        toastError(e);
+                      }
+                    }}
+                  />
+                </div>
+              )}
             </div>
 
             <div className="flex items-center gap-2">
+              {admin && (
               <label className="flex items-center gap-2 text-sm text-zinc-700 dark:text-zinc-300">
-                <button
-                  type="button"
-                  onClick={toggleMonitor}
-                  role="switch"
-                  aria-checked={author.monitored}
-                  className={`relative inline-flex h-5 w-9 rounded-full transition-colors ${
-                    author.monitored ? 'bg-teal-600 dark:bg-teal-500' : 'bg-zinc-300 dark:bg-zinc-700'
-                  }`}
+                {t('Monitor')}
+                <select
+                  value={author.monitor_option || (author.monitored ? 'all' : 'none')}
+                  onChange={(e) => setMonitorOption(e.target.value)}
+                  title={t(MONITOR_HELP)}
+                  className="px-2 py-1 rounded-sm bg-white border border-zinc-300 text-sm text-zinc-900 focus:outline-hidden focus:border-teal-600 dark:bg-zinc-950 dark:border-zinc-700 dark:text-zinc-100 dark:focus:border-teal-400"
                 >
-                  <span
-                    className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform mt-0.5 ${
-                      author.monitored ? 'translate-x-[18px]' : 'translate-x-0.5'
-                    }`}
-                  />
-                </button>
-                Monitor
+                  {MONITOR_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>{t(o.label)}</option>
+                  ))}
+                </select>
               </label>
+              )}
               <div className="flex flex-col items-stretch gap-0.5">
+                {admin && (
                 <button
                   onClick={refresh}
                   disabled={refreshing}
-                  title="Pull this author's bibliography from the metadata provider — adds new books"
+                  title={t("Pull this author's bibliography from the metadata provider — adds new books")}
                   className="text-xs px-3 py-1.5 rounded-sm border border-zinc-300 text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
                 >
-                  {refreshing ? 'Refreshing…' : 'Refresh now'}
+                  {refreshing ? t('Refreshing…') : t('Refresh')}
                 </button>
+                )}
                 <RefreshFreshness iso={author.last_refreshed_at} />
                 {author.last_refresh_added != null && author.last_refreshed_at && (
                   <RefreshDelta added={author.last_refresh_added} />
                 )}
               </div>
+              {admin && (
               <button
                 onClick={searchWanted}
                 disabled={searchingWanted || wantedBookIds.length === 0}
                 title={
                   wantedBookIds.length === 0
-                    ? 'No wanted books from this author'
-                    : `Run auto-grab pick over ${wantedBookIds.length} wanted book${wantedBookIds.length === 1 ? '' : 's'}`
+                    ? t('No wanted books from this author')
+                    : tp(wantedBookIds.length, 'Run auto-grab pick over {n} wanted book', 'Run auto-grab pick over {n} wanted books')
                 }
                 className="text-xs px-3 py-1.5 rounded-sm border border-teal-600 text-teal-700 hover:bg-teal-50 disabled:opacity-40 disabled:cursor-not-allowed dark:border-teal-400 dark:text-teal-400 dark:hover:bg-teal-950"
               >
-                {searchingWanted ? <Working /> : `Search ${wantedBookIds.length} wanted`}
+                {searchingWanted ? <Working /> : t('Search {n} wanted', { n: wantedBookIds.length })}
               </button>
+              )}
             </div>
           </div>
 
-          {refreshResult && (
-            <p className="mt-3 text-xs text-teal-700 dark:text-teal-400">
-              {refreshResult.added > 0
-                ? `Added ${refreshResult.added} new book${refreshResult.added === 1 ? '' : 's'}.`
-                : 'No new books found.'}
-            </p>
-          )}
-          {searchResult && (
-            <p className="mt-3 text-xs text-teal-700 dark:text-teal-400">
-              ✓ {summarizeSearch(searchResult)}
-              <button
-                className="ml-2 underline opacity-70"
-                onClick={() => setSearchResult(null)}
-              >
-                dismiss
-              </button>
-            </p>
-          )}
+          {admin && (
           <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
-            When monitored, the discovery sweep auto-adds new books from this author every 6 hours.
+            {t('All books: every book, now and as new ones appear. Future books: only books published from today. Missing books: books you don’t have yet (no upgrades of the ones you do). None: no books, and new ones aren’t added. Discovery looks for new books every 6 hours.')}
           </p>
+          )}
         </div>
       </div>
-
-      {error && (
-        <p className="text-sm text-red-600 dark:text-red-400">
-          {error}
-          <button className="ml-2 underline" onClick={() => setError(null)}>dismiss</button>
-        </p>
-      )}
 
       {books.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5">
@@ -356,11 +405,11 @@ export default function AuthorDetail() {
                 onClick={() => toggleFormat(f)}
                 className={`text-xs px-2.5 py-1 rounded-full border transition ${
                   active
-                    ? 'bg-teal-600 text-white border-teal-600 dark:bg-teal-500 dark:border-teal-500'
+                    ? 'bg-teal-600 text-white border-teal-600 dark:bg-teal-600 dark:border-teal-500'
                     : 'border-zinc-300 text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800'
                 }`}
               >
-                {FORMAT_LABELS[f]}s <span className="ml-1 opacity-70 tabular-nums">{c.wanted}</span>
+                {FORMAT_PLURALS[f]} <span className="ml-1 tabular-nums">{c.wanted}</span>
               </button>
             );
           })}
@@ -369,25 +418,25 @@ export default function AuthorDetail() {
               onClick={() => setActiveFormats(new Set())}
               className="text-xs px-2.5 py-1 text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
             >
-              Clear
+              {t('Clear')}
             </button>
           )}
           <span className="mx-1 h-5 w-px bg-zinc-300 dark:bg-zinc-700" aria-hidden />
           <button
             onClick={() => setWantedOnly((v) => !v)}
-            title="Hide books that are fully downloaded"
+            title={t('Hide books that are fully downloaded')}
             className={`text-xs px-2.5 py-1 rounded-full border transition ${
               wantedOnly
-                ? 'bg-teal-600 text-white border-teal-600 dark:bg-teal-500 dark:border-teal-500'
+                ? 'bg-teal-600 text-white border-teal-600 dark:bg-teal-600 dark:border-teal-500'
                 : 'border-zinc-300 text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800'
             }`}
           >
-            Wanted only
+            {t('Wanted only')}
           </button>
           <input
             value={textFilter}
             onChange={(e) => setTextFilter(e.target.value)}
-            placeholder="Filter by title…"
+            placeholder={t('Filter by title…')}
             className="flex-1 min-w-[min(180px,100%)] px-2.5 py-1 rounded-md bg-white border border-zinc-300 text-zinc-900 placeholder-zinc-400 text-xs focus:outline-hidden focus:border-teal-600 dark:bg-zinc-950 dark:border-zinc-700 dark:placeholder-zinc-500 dark:text-zinc-100 dark:focus:border-teal-400"
           />
           {textFilter && (
@@ -395,55 +444,59 @@ export default function AuthorDetail() {
               onClick={() => setTextFilter('')}
               className="text-xs text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
             >
-              Clear
+              {t('Clear')}
             </button>
           )}
           <label className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-            Sort
+            {t('Sort')}
             <select
               value={sort}
               onChange={(e) => setSort(e.target.value)}
               className="px-2 py-1 rounded-sm bg-white border border-zinc-300 text-zinc-900 focus:outline-hidden focus:border-teal-600 dark:bg-zinc-950 dark:border-zinc-700 dark:text-zinc-100 dark:focus:border-teal-400"
             >
-              <option value="series">Series order</option>
-              <option value="title">Title A→Z</option>
-              <option value="added">Recently added</option>
+              <option value="series">{t('Series order')}</option>
+              <option value="title">{t('Title A→Z')}</option>
+              <option value="added">{t('Recently added')}</option>
             </select>
           </label>
         </div>
       )}
 
       {books.length === 0 ? (
-        <div className="rounded-lg border border-zinc-200 bg-white p-8 text-center dark:border-zinc-800 dark:bg-zinc-900/50">
-          <p className="text-zinc-700 dark:text-zinc-300 mb-1">No books for this author yet.</p>
-          {!author.monitored && (
-            <p className="text-sm text-zinc-500 dark:text-zinc-400">
-              Monitor and refresh to pull their bibliography.
-            </p>
-          )}
-        </div>
+        <Empty
+          icon={<BookIcon />}
+          title={t('No books for this author yet.')}
+          action={admin ? { label: refreshing ? t('Refreshing…') : t('Refresh'), onClick: refresh } : undefined}
+        >
+          {admin ? t('Refresh to pull their bibliography from the metadata providers.') : null}
+        </Empty>
       ) : filteredSorted.length === 0 ? (
-        <p className="text-sm text-zinc-500 dark:text-zinc-400">
-          No books match the current filters.
-        </p>
+        <Empty
+          compact
+          title={t('No books match these filters.')}
+          action={{
+            label: t('Clear the filters'),
+            onClick: () => { setActiveFormats(new Set()); setWantedOnly(false); setTextFilter(''); },
+          }}
+        />
       ) : (
         <>
-          {selectedBookIds.size > 0 && (
+          {admin && selectedBookIds.size > 0 && (
             <div className="sticky top-2 z-10 mb-4 rounded-lg border border-teal-300 bg-teal-50/90 backdrop-blur-sm p-3 flex items-center gap-3 flex-wrap dark:border-teal-700/60 dark:bg-teal-950/60">
               <span className="text-sm text-teal-900 dark:text-teal-100">
-                {selectedBookIds.size} selected
+                {t('{n} selected', { n: selectedBookIds.size })}
               </span>
               <button
                 onClick={() => setSelectedBookIds(new Set(filteredSorted.map((b) => b.id)))}
                 className="text-xs text-teal-700 hover:text-teal-900 dark:text-teal-300 dark:hover:text-teal-100"
               >
-                Select all visible
+                {t('Select all visible')}
               </button>
               <button
                 onClick={() => setSelectedBookIds(new Set())}
                 className="text-xs text-teal-700 hover:text-teal-900 dark:text-teal-300 dark:hover:text-teal-100"
               >
-                Clear
+                {t('Clear')}
               </button>
               <span className="flex-1" />
               <button
@@ -451,27 +504,16 @@ export default function AuthorDetail() {
                 disabled={bulkBusy}
                 className="text-xs px-3 py-1.5 rounded-sm border border-teal-600 text-teal-700 hover:bg-teal-100 disabled:opacity-50 dark:border-teal-400 dark:text-teal-300 dark:hover:bg-teal-900/50"
               >
-                {bulkBusy ? 'Working…' : 'Monitor'}
+                {bulkBusy ? t('Working…') : t('Monitor')}
               </button>
               <button
                 onClick={() => bulkBookMonitor(false)}
                 disabled={bulkBusy}
                 className="text-xs px-3 py-1.5 rounded-sm border border-zinc-300 text-zinc-700 hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-600 dark:text-zinc-300 dark:hover:bg-zinc-800"
               >
-                Unmonitor
+                {t('Unmonitor')}
               </button>
             </div>
-          )}
-          {bulkResult && (
-            <p className="text-xs text-teal-700 dark:text-teal-400 mb-3">
-              ✓ {bulkResult.monitored ? 'Monitored' : 'Unmonitored'} {bulkResult.updated} of {bulkResult.requested}.
-              <button
-                className="ml-2 underline opacity-70"
-                onClick={() => setBulkResult(null)}
-              >
-                dismiss
-              </button>
-            </p>
           )}
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
             {filteredSorted.map((b) => (
@@ -489,7 +531,7 @@ export default function AuthorDetail() {
         </>
       )}
 
-      <RecentActivity authorId={author.id} title="Recent activity" />
+      <RecentActivity authorId={author.id} title={t('Recent activity')} />
 
       <BookDrawer
         book={activeBook}
@@ -517,16 +559,16 @@ function RefreshDelta({ added, linked }) {
   const total = (added || 0) + (linked || 0);
   if (total === 0) {
     return (
-      <span className="text-[10px] text-center text-zinc-400 dark:text-zinc-500">
-        no new books
+      <span className="text-xs text-center text-zinc-500 dark:text-zinc-400">
+        {t('no new books')}
       </span>
     );
   }
   const parts = [];
-  if (added) parts.push(`+${added} new`);
-  if (linked) parts.push(`${linked} linked`);
+  if (added) parts.push(t('+{n} new', { n: added }));
+  if (linked) parts.push(t('{n} linked', { n: linked }));
   return (
-    <span className="text-[10px] text-center text-teal-700 dark:text-teal-400 tabular-nums">
+    <span className="text-xs text-center text-teal-700 dark:text-teal-400 tabular-nums">
       {parts.join(' · ')}
     </span>
   );
@@ -537,22 +579,22 @@ function RefreshFreshness({ iso }) {
   // "5d ago" / "—" when never. Amber past 7 days so the operator
   // notices stale entries without reading the row hover.
   if (!iso) {
-    return <span className="text-[10px] text-zinc-400 dark:text-zinc-500 text-center">never refreshed</span>;
+    return <span className="text-xs text-zinc-500 dark:text-zinc-400 text-center">{t('never refreshed')}</span>;
   }
   const ms = Date.now() - new Date(iso).getTime();
   if (Number.isNaN(ms) || ms < 0) {
-    return <span className="text-[10px] text-zinc-400 dark:text-zinc-500 text-center">—</span>;
+    return <span className="text-xs text-zinc-500 dark:text-zinc-400 text-center">—</span>;
   }
   const s = Math.floor(ms / 1000);
   let label;
-  if (s < 60) label = 'just now';
-  else if (s < 3600) label = `${Math.floor(s / 60)}m ago`;
-  else if (s < 86400) label = `${Math.floor(s / 3600)}h ago`;
-  else label = `${Math.floor(s / 86400)}d ago`;
+  if (s < 60) label = t('just now');
+  else if (s < 3600) label = t('{n}m ago', { n: Math.floor(s / 60) });
+  else if (s < 86400) label = t('{n}h ago', { n: Math.floor(s / 3600) });
+  else label = t('{n}d ago', { n: Math.floor(s / 86400) });
   const stale = s >= 7 * 86400;
   return (
     <span
-      className={`text-[10px] text-center tabular-nums ${stale ? 'text-amber-700 dark:text-amber-400' : 'text-zinc-500 dark:text-zinc-400'}`}
+      className={`text-xs text-center tabular-nums ${stale ? 'text-amber-700 dark:text-amber-400' : 'text-zinc-500 dark:text-zinc-400'}`}
       title={new Date(iso).toLocaleString()}
     >
       {label}
@@ -571,7 +613,7 @@ function CoverCollage({ covers }) {
           <div
             key={i}
             className="flex-1 bg-cover bg-center opacity-80"
-            style={{ backgroundImage: `url(${url})` }}
+            style={{ backgroundImage: `url(${withBase(url)})` }}
           />
         ))}
       </div>
@@ -584,13 +626,16 @@ function Stat({ label, value, accent }) {
   return (
     <span className={`inline-flex items-center gap-1 ${accent ? 'text-teal-700 dark:text-teal-400' : ''}`}>
       <span className="font-medium tabular-nums">{value}</span>
-      <span className="text-xs uppercase tracking-wide opacity-70">{label}</span>
+      <span className="text-xs uppercase tracking-wide">{label}</span>
     </span>
   );
 }
 
 function summarizeSearch(r) {
   if (!r) return '';
-  if (r.skipped) return `Search skipped: ${r.skipped}`;
-  return `Searched ${r.checked} target${r.checked === 1 ? '' : 's'}, grabbed ${r.grabbed}.`;
+  if (r.skipped) return t('Search skipped: {reason}', { reason: r.skipped });
+  return tp(r.checked, 'Searched {n} target, grabbed {grabbed}.{held}', 'Searched {n} targets, grabbed {grabbed}.{held}', {
+    grabbed: r.grabbed,
+    held: heldNote(r),
+  });
 }

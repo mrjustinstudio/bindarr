@@ -5,4 +5,4 @@ contact_links:
     about: Install, connections, quality profiles, reading lists, notifications and help.
   - name: Security problem
     url: https://github.com/mrjustinstudio/bindarr/blob/main/SECURITY.md
-    about: Please report these by email, not in an issue.
+    about: Please report these privately (Security > Report a vulnerability, or by email), not in an issue.

@@ -20,19 +20,20 @@ import httpx
 
 from .base import DownloadClientUnavailable, DownloadJob, SettingField, http_error, setting
 from .sabnzbd import fetch_nzb
+from ..words import keep
 
 URL_KEY = "nzbget_url"
 USER_KEY = "nzbget_username"
 PASS_KEY = "nzbget_password"
 
 FIELDS = (
-    SettingField(key=URL_KEY, label="NZBGet URL", placeholder="http://localhost:6789"),
-    SettingField(key=USER_KEY, label="Username", placeholder="nzbget"),
+    SettingField(key=URL_KEY, label=keep("NZBGet URL"), placeholder="http://localhost:6789"),
+    SettingField(key=USER_KEY, label=keep("Username"), placeholder="nzbget"),
     SettingField(
         key=PASS_KEY,
-        label="Password",
+        label=keep("Password"),
         secret=True,
-        help="NZBGet → Settings → Security → ControlUsername / ControlPassword.",
+        help=keep("NZBGet → Settings → Security → ControlUsername / ControlPassword."),
     ),
 )
 
@@ -44,7 +45,7 @@ class NZBGetClient:
     label = "NZBGet"
     protocol = "usenet"
     fields = FIELDS
-    note = "Add a \u201cbindarr\u201d category in NZBGet to keep its downloads apart."
+    note = keep("Add a \u201cbindarr\u201d category in NZBGet to keep its downloads apart.")
 
     @staticmethod
     def is_configured() -> bool:

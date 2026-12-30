@@ -38,6 +38,15 @@ class LibraryLook:
 
     def __init__(self) -> None:
         self._dirs: dict[Path, list[Path]] = {}
+        self._folders = None
+
+    def folder_state(self, session):
+        """Which library folders are offline, worked out once per look."""
+        if self._folders is None:
+            from ..services import library_folders
+
+            self._folders = library_folders.state(session)
+        return self._folders
 
     def children(self, folder: Path) -> list[Path]:
         if folder not in self._dirs:
@@ -129,12 +138,25 @@ class LibraryLook:
         return max(files, key=lambda f: f.stat().st_size)
 
 
+def _read_only(book: Book, path: Path) -> bool:
+    """True when `path` is in a read-only library folder: an upgrade then
+    goes to the book's writable folder and the old copy stays."""
+    from sqlalchemy.orm import object_session
+
+    from ..services import library_folders
+
+    session = object_session(book)
+    if session is None:
+        return False
+    return library_folders.FolderState(library_folders.all_folders(session), set()).read_only_path(path)
+
+
 def place(book: Book, fmt: MediaFormat, rendered: Path, old_path: Path | None,
           suffix: str | None = None, look: LibraryLook | None = None) -> Path:
     """Where an import goes, so one book stays one folder.
 
     1. An upgrade stays in the folder the old copy is in, when that folder is
-       the book's own.
+       the book's own (and not in a read-only library folder).
     2. Otherwise a folder the book already has gets the new file (an ebook in
        another format joins it; an audiobook replaces nothing, it *is* the folder).
     3. Otherwise the template's path, under the author's existing folder when
@@ -146,7 +168,7 @@ def place(book: Book, fmt: MediaFormat, rendered: Path, old_path: Path | None,
     ext = "" if fmt == MediaFormat.AUDIOBOOK else (suffix or rendered.suffix)
     name = f"{_safe(book.title)}{ext}" if book.title else rendered.name
 
-    if old_path is not None and old_path.exists():
+    if old_path is not None and old_path.exists() and not _read_only(book, old_path):
         folder = old_path if fmt == MediaFormat.AUDIOBOOK else old_path.parent
         if same_title(folder_title(folder.name), book.title):
             return folder if fmt == MediaFormat.AUDIOBOOK else folder / name
@@ -174,6 +196,10 @@ def adopt(session, book: Book, fmt: MediaFormat, look: LibraryLook) -> Edition |
         return None
     edition = next((e for e in book.editions if e.format == fmt), None)
     if edition is not None and edition.file_path and Path(edition.file_path).exists():
+        return None
+    if edition is not None and edition.file_path and look.folder_state(session).offline_path(edition.file_path):
+        # Its library folder is offline (another NAS switched off): the
+        # file is out of reach, not gone, so it isn't re-pointed.
         return None
     found = look.existing_copy(book, fmt)
     if found is None:

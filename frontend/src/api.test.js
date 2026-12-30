@@ -4,7 +4,7 @@
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { _refreshApiKey, del, getJSON, patchJSON, postJSON, putJSON } from './api.js';
+import { _refreshApiKey, del, getJSON, getPage, patchJSON, postJSON, putJSON } from './api.js';
 
 let captured;
 
@@ -77,5 +77,61 @@ describe('api wrappers', () => {
     setMetaKey('');
     await getJSON('/authors');
     expect(captured[0].url).toBe('/api/authors');
+  });
+});
+
+describe('api errors', () => {
+  test('a status with no detail gets a plain sentence; the code goes in details', async () => {
+    global.fetch = vi.fn(async () => ({ ok: false, status: 500, statusText: 'Internal Server Error', json: async () => ({}) }));
+    const err = await getJSON('/x').catch((e) => e);
+    expect(err.message).not.toMatch(/500/);
+    expect(err.details).toBe('500 Internal Server Error');
+  });
+
+  test('the server\'s own detail is the message; "not configured" is kind not_set_up', async () => {
+    global.fetch = vi.fn(async () => ({ ok: false, status: 400, statusText: 'Bad Request', json: async () => ({ detail: 'Prowlarr is not configured. Set it up in Settings.' }) }));
+    const err = await postJSON('/x', {}).catch((e) => e);
+    expect(err.message).toBe('Prowlarr is not configured. Set it up in Settings.');
+    expect(err.kind).toBe('not_set_up');
+  });
+
+  test('a translated "not set up" is known by the kind the server sends', async () => {
+    global.fetch = vi.fn(async () => ({ ok: false, status: 400, statusText: 'Bad Request', json: async () => ({ detail: 'Prowlarr ist nicht eingerichtet.', kind: 'not_set_up' }) }));
+    const err = await getJSON('/x').catch((e) => e);
+    expect(err.message).toBe('Prowlarr ist nicht eingerichtet.');
+    expect(err.kind).toBe('not_set_up');
+  });
+
+  test('DELETE surfaces the detail too', async () => {
+    global.fetch = vi.fn(async () => ({ ok: false, status: 409, statusText: 'Conflict', json: async () => ({ detail: 'Still downloading.' }) }));
+    const err = await del('/x').catch((e) => e);
+    expect(err.message).toBe('Still downloading.');
+  });
+});
+
+describe('getPage', () => {
+  test('reads the counts from the headers', async () => {
+    global.fetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'X-Total-Count': '50000', 'X-Filtered-Count': '1234' }),
+      async json() {
+        return [{ id: 1 }, { id: 2 }];
+      },
+    }));
+    const page = await getPage('/ebooks?limit=2');
+    expect(page).toEqual({ data: [{ id: 1 }, { id: 2 }], total: 50000, filtered: 1234 });
+  });
+
+  test('an older server without the headers counts the rows', async () => {
+    global.fetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      async json() {
+        return [{ id: 1 }];
+      },
+    }));
+    expect(await getPage('/ebooks')).toEqual({ data: [{ id: 1 }], total: 1, filtered: 1 });
   });
 });

@@ -1,18 +1,32 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { postJSON } from '../api.js';
+import { postJSON, withBase } from '../api.js';
+import { errorText, toast, toastError } from '../feedback.js';
+import { Empty, ErrorCard, Loading, SearchIcon } from '../components/states.jsx';
 import { useSearch } from '../useSearch.js';
 import { GreyRows, SearchingFor, Working } from '../components/Searching.jsx';
 import { nothingFor } from '../searching.js';
 import { usePageTitle } from '../usePageTitle.js';
+import { Folder } from 'lucide-react';
+import { N, labels, t } from '../i18n.js';
 
-const FORMATS = ['ebook', 'audiobook', 'comic', 'magazine'];
+const FORMATS = ['ebook', 'audiobook', 'comic', 'manga', 'magazine'];
 
-const FORMAT_LABELS = {
-  ebook: 'eBook',
-  audiobook: 'Audiobook',
-  comic: 'Comic',
-  magazine: 'Magazine',
-};
+const FORMAT_LABELS = labels({
+  ebook: N('eBook'),
+  audiobook: N('Audiobook'),
+  comic: N('Comic'),
+  magazine: N('Magazine'),
+  manga: N('Manga'),
+});
+
+// The words in a row's format picker (the values stay the codes).
+const FORMAT_OPTIONS = labels({
+  ebook: N('ebook'),
+  audiobook: N('audiobook'),
+  comic: N('comic'),
+  magazine: N('magazine'),
+  manga: N('manga'),
+});
 
 // Operators usually re-scan the same staging directory across sessions,
 // so we remember the last path locally. localStorage rather than
@@ -21,7 +35,7 @@ const FORMAT_LABELS = {
 const LAST_PATH_KEY = 'bindarr.import.last_path';
 
 export default function Import() {
-  usePageTitle('Manual import');
+  usePageTitle(t('Manual import'));
   const [path, setPath] = useState(() => {
     try {
       return localStorage.getItem(LAST_PATH_KEY) || '';
@@ -32,7 +46,7 @@ export default function Import() {
   });
   const [scanning, setScanning] = useState(false);
   const [scanResult, setScanResult] = useState(null);
-  const [error, setError] = useState(null);
+  const [scanError, setScanError] = useState(null);
   // Per-row state keyed by candidate path: { match: BookOut|null, format: str, status: 'idle'|'running'|'done'|'failed', error?: str }
   const [rows, setRows] = useState({});
   const [hideImported, setHideImported] = useState(false);
@@ -42,7 +56,7 @@ export default function Import() {
 
   async function scan() {
     setScanning(true);
-    setError(null);
+    setScanError(null);
     setScanResult(null);
     setRows({});
     try {
@@ -62,7 +76,7 @@ export default function Import() {
       }
       setRows(initial);
     } catch (e) {
-      setError(e.message);
+      setScanError(e);
     } finally {
       setScanning(false);
     }
@@ -107,25 +121,24 @@ export default function Import() {
         format: row.format,
       });
       updateRow(c.path, { status: 'done' });
+      toast(t('Imported {name}', { name: c.name }));
     } catch (e) {
-      updateRow(c.path, { status: 'failed', error: e.message });
+      updateRow(c.path, { status: 'failed', error: errorText(e) });
     }
   }
 
   return (
     <div className="space-y-6 max-w-5xl">
       <div className="rounded-lg border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
-        <h1 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Manual import</h1>
+        <h1 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">{t('Manual import')}</h1>
         <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-          Point Bindarr at a folder or file. We'll list candidates; match each
-          to a book and import. Audiobook folders (≥2 audio files) are grouped
-          automatically.
+          {t('Point Bindarr at a folder or file. We\'ll list candidates; match each to a book and import. Audiobook folders (≥2 audio files) are grouped automatically.')}
         </p>
         <div className="mt-3 flex gap-2">
           <input
             value={path}
             onChange={(e) => setPath(e.target.value)}
-            placeholder="/absolute/path/to/folder/or/file"
+            placeholder={t('/absolute/path/to/folder/or/file')}
             className="flex-1 px-3 py-2 rounded-md bg-white border border-zinc-300 text-zinc-900 placeholder-zinc-400 focus:outline-hidden focus:border-teal-600 focus:ring-1 focus:ring-teal-600 dark:bg-zinc-950 dark:border-zinc-700 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-teal-400"
             onKeyDown={(e) => { if (e.key === 'Enter' && path && !scanning) scan(); }}
           />
@@ -134,17 +147,16 @@ export default function Import() {
             disabled={!path || scanning}
             className="px-4 py-2 rounded-md text-sm font-medium bg-teal-600 text-white hover:bg-teal-700 disabled:opacity-40 disabled:cursor-not-allowed dark:bg-teal-500 dark:hover:bg-teal-400 dark:text-zinc-950"
           >
-            {scanning ? 'Scanning…' : 'Scan'}
+            {scanning ? t('Scanning…') : t('Scan')}
           </button>
         </div>
       </div>
 
-      {error && (
-        <p className="text-sm text-red-600 dark:text-red-400">
-          {error}
-          <button className="ml-2 underline" onClick={() => setError(null)}>dismiss</button>
-        </p>
+      {scanError && (
+        <ErrorCard error={scanError} onRetry={path ? scan : undefined} title={t('Couldn’t scan that folder.')} />
       )}
+
+      {scanning && !scanResult && <Loading shape="rows" count={4} label={t('Scanning')} />}
 
       {scanResult && (
         <CandidatesSection
@@ -154,6 +166,10 @@ export default function Import() {
           onToggleHide={() => setHideImported((v) => !v)}
           onClearImported={clearImported}
           activeFormats={activeFormats}
+          onClearFilters={() => {
+            setHideImported(false);
+            setActiveFormats(new Set());
+          }}
           onToggleFormat={(fmt) => setActiveFormats((prev) => {
             const next = new Set(prev);
             if (next.has(fmt)) next.delete(fmt);
@@ -168,7 +184,7 @@ export default function Import() {
   );
 }
 
-function CandidatesSection({ scanResult, rows, hideImported, onToggleHide, onClearImported, activeFormats, onToggleFormat, onUpdate, onImport }) {
+function CandidatesSection({ scanResult, rows, hideImported, onToggleHide, onClearImported, activeFormats, onToggleFormat, onClearFilters, onUpdate, onImport }) {
   // Compute the visible list once per render so the count + the body
   // agree. The "Hide imported" toggle filters by per-row state status
   // === 'done' — running/failed/idle rows always stay visible because
@@ -202,14 +218,15 @@ function CandidatesSection({ scanResult, rows, hideImported, onToggleHide, onCle
     return pool;
   }, [scanResult.candidates, rows, hideImported, activeFormats]);
   const totalLabel = scanResult.truncated
-    ? `${scanResult.candidates.length}, truncated at 500`
+    ? t('{n}, truncated at 500', { n: scanResult.candidates.length })
     : scanResult.candidates.length;
   const filtered = visible.length !== scanResult.candidates.length;
+  const counts = { shown: visible.length, total: totalLabel, hidden: importedCount };
   const title = filtered
-    ? `Candidates (${visible.length} of ${totalLabel}${
-        hideImported && importedCount > 0 ? ` · ${importedCount} hidden` : ''
-      })`
-    : `Candidates (${totalLabel})`;
+    ? hideImported && importedCount > 0
+      ? t('Candidates ({shown} of {total} · {hidden} hidden)', counts)
+      : t('Candidates ({shown} of {total})', counts)
+    : t('Candidates ({total})', counts);
   return (
     <section>
       <div className="flex items-baseline justify-between gap-3 mb-3 flex-wrap">
@@ -225,14 +242,14 @@ function CandidatesSection({ scanResult, rows, hideImported, onToggleHide, onCle
                 onChange={onToggleHide}
                 className="accent-teal-600 dark:accent-teal-400"
               />
-              Hide imported
+              {t('Hide imported')}
             </label>
             <button
               onClick={onClearImported}
               className="text-xs text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
-              title="Drop imported candidates from the list — files on disk and library editions are untouched"
+              title={t('Drop imported candidates from the list — files on disk and library editions are untouched')}
             >
-              Clear imported ({importedCount})
+              {t('Clear imported ({n})', { n: importedCount })}
             </button>
           </div>
         )}
@@ -247,12 +264,12 @@ function CandidatesSection({ scanResult, rows, hideImported, onToggleHide, onCle
                 onClick={() => onToggleFormat(f)}
                 className={`text-xs px-2.5 py-1 rounded-full border transition ${
                   active
-                    ? 'bg-teal-600 text-white border-teal-600 dark:bg-teal-500 dark:border-teal-500'
+                    ? 'bg-teal-600 text-white border-teal-600 dark:bg-teal-600 dark:border-teal-500'
                     : 'border-zinc-300 text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800'
                 }`}
               >
                 {FORMAT_LABELS[f]}
-                <span className="ml-1 opacity-70 tabular-nums">{formatCounts[f]}</span>
+                <span className="ml-1 tabular-nums">{formatCounts[f]}</span>
               </button>
             );
           })}
@@ -261,15 +278,19 @@ function CandidatesSection({ scanResult, rows, hideImported, onToggleHide, onCle
               onClick={() => activeFormats.forEach((f) => onToggleFormat(f))}
               className="text-xs px-2.5 py-1 text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
             >
-              Clear formats
+              {t('Clear formats')}
             </button>
           )}
         </div>
       )}
       {scanResult.candidates.length === 0 ? (
-        <Empty text="No media files found at that path." />
+        <Empty icon={<SearchIcon />} title={t('No files found.')}>
+          {t('Bindarr looked in {path} and found no eBooks, audiobooks, comics, manga or magazines. Check the path, or scan a folder further up.', {
+            path: <span className="font-mono break-all">{scanResult.path}</span>,
+          })}
+        </Empty>
       ) : visible.length === 0 ? (
-        <Empty text="No candidates match the current filters." />
+        <Empty compact title={t('No files match these filters.')} action={{ label: t('Clear the filters'), onClick: onClearFilters }} />
       ) : (
         <div className="space-y-2">
           {visible.map((c) => (
@@ -287,14 +308,6 @@ function CandidatesSection({ scanResult, rows, hideImported, onToggleHide, onCle
   );
 }
 
-function Empty({ text }) {
-  return (
-    <p className="rounded-md border border-dashed border-zinc-300 bg-white py-6 text-center text-sm text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900/50 dark:text-zinc-400">
-      {text}
-    </p>
-  );
-}
-
 function CandidateRow({ candidate, state, onUpdate, onImport }) {
   const status = state?.status ?? 'idle';
   return (
@@ -302,7 +315,7 @@ function CandidateRow({ candidate, state, onUpdate, onImport }) {
       <div className="flex items-baseline justify-between gap-3">
         <div className="min-w-0 flex-1">
           <div className="text-sm text-zinc-900 dark:text-zinc-100 truncate" title={candidate.path}>
-            {candidate.is_dir ? '📁 ' : ''}{candidate.name}
+            {candidate.is_dir && <Folder size={14} className="mr-1 inline-block shrink-0 align-[-2px] text-zinc-500" aria-label={t('Folder')} />}{candidate.name}
           </div>
           <div className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
             {formatSize(candidate.size)} · {candidate.path}
@@ -315,7 +328,7 @@ function CandidateRow({ candidate, state, onUpdate, onImport }) {
           className="text-xs px-2 py-1 rounded-sm border border-zinc-300 bg-white text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
         >
           {FORMATS.map((f) => (
-            <option key={f} value={f}>{f}</option>
+            <option key={f} value={f}>{FORMAT_OPTIONS[f]}</option>
           ))}
         </select>
       </div>
@@ -333,7 +346,7 @@ function CandidateRow({ candidate, state, onUpdate, onImport }) {
           disabled={!state?.match || status === 'running' || status === 'done'}
           className="px-3 py-1.5 rounded-md text-sm font-medium bg-teal-600 text-white hover:bg-teal-700 disabled:opacity-40 disabled:cursor-not-allowed dark:bg-teal-500 dark:hover:bg-teal-400 dark:text-zinc-950"
         >
-          {status === 'running' ? 'Importing…' : status === 'done' ? '✓ Done' : 'Import'}
+          {status === 'running' ? t('Importing…') : status === 'done' ? t('Done') : t('Import')}
         </button>
       </div>
 
@@ -375,7 +388,7 @@ function BookSearch({ initialQuery, format, selected, disabled, onSelect }) {
       onSelect(created);
       setOpen(false);
     } catch (e) {
-      // best-effort; surface on the row
+      toastError(e);
       onSelect(null);
       setOpen(false);
     }
@@ -393,7 +406,7 @@ function BookSearch({ initialQuery, format, selected, disabled, onSelect }) {
           disabled={disabled}
           className="text-xs text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
         >
-          Clear
+          {t('Clear')}
         </button>
       </div>
     );
@@ -404,7 +417,7 @@ function BookSearch({ initialQuery, format, selected, disabled, onSelect }) {
       <input
         value={query}
         onChange={(e) => setQuery(e.target.value)}
-        placeholder="Search Google Books…"
+        placeholder={t('Search Google Books…')}
         disabled={disabled}
         className="w-full px-3 py-2 rounded-md bg-white border border-zinc-300 text-sm text-zinc-900 placeholder-zinc-400 focus:outline-hidden focus:border-teal-600 dark:bg-zinc-950 dark:border-zinc-700 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-teal-400"
       />
@@ -427,7 +440,7 @@ function BookSearch({ initialQuery, format, selected, disabled, onSelect }) {
               className="flex gap-3 w-full px-3 py-2 text-left hover:bg-zinc-100 dark:hover:bg-zinc-800"
             >
               {r.cover_url ? (
-                <img src={r.cover_url} alt="" className="w-8 h-12 object-cover rounded-xs" />
+                <img src={withBase(r.cover_url)} alt="" className="w-8 h-12 object-cover rounded-xs" />
               ) : (
                 <div className="w-8 h-12 bg-zinc-200 dark:bg-zinc-800 rounded-xs" />
               )}

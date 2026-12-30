@@ -24,14 +24,16 @@ from sqlalchemy.orm import Session
 
 from ..db import get_session
 from ..models import Book, Edition, Grab, GrabStatus, MediaFormat
-from ..services import library_refresh
+from ..services import library_folders, library_refresh
 from ..services.import_pipeline import (
     AUDIOBOOK_EXTS,
     COMIC_EXTS,
     EBOOK_EXTS,
     MAGAZINE_EXTS,
+    MANGA_EXTS,
     import_grab,
 )
+from ..words import tr
 
 router = APIRouter()
 
@@ -49,7 +51,7 @@ EXT_TO_FORMAT: dict[str, MediaFormat] = {
 # v1: any extension we recognize as media. The scan pass uses this for
 # initial filtering; per-format candidacy is decided at row-level by the user.
 _KNOWN_EXTS = (
-    EBOOK_EXTS | AUDIOBOOK_EXTS | COMIC_EXTS | MAGAZINE_EXTS
+    EBOOK_EXTS | AUDIOBOOK_EXTS | COMIC_EXTS | MAGAZINE_EXTS | MANGA_EXTS
 )
 
 
@@ -81,7 +83,7 @@ class ImportIn(BaseModel):
 def scan(payload: ScanIn) -> ScanOut:
     root = Path(payload.path).expanduser()
     if not root.exists():
-        raise HTTPException(status_code=400, detail=f"path not found: {root}")
+        raise HTTPException(status_code=400, detail=tr("path not found: {path}", path=root))
 
     candidates: list[Candidate] = []
     truncated = False
@@ -162,7 +164,7 @@ def run_import(
 ) -> dict:
     source = Path(payload.path).expanduser()
     if not source.exists():
-        raise HTTPException(status_code=400, detail=f"path not found: {source}")
+        raise HTTPException(status_code=400, detail=tr("path not found: {path}", path=source))
 
     book = session.get(Book, payload.book_id)
     if book is None:
@@ -171,13 +173,20 @@ def run_import(
     try:
         fmt = MediaFormat(payload.format)
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=f"unknown format: {payload.format}") from e
+        raise HTTPException(status_code=400, detail=tr("unknown format: {format}", format=payload.format)) from e
 
     # Manual import implies the user wants this format on this book — turn the
     # corresponding `want_*` flag on so the imported Edition shows up in its tab.
     flag_attr = f"want_{fmt.value}"
     if hasattr(book, flag_attr):
         setattr(book, flag_attr, True)
+
+    # Check before a Grab exists: a manual import has no download to retry,
+    # so a waiting Grab would sit "in progress" for good.
+    target = library_folders.target_for(session, book, fmt)
+    if not library_folders.online(target, session):
+        raise HTTPException(status_code=409, detail=(
+            tr("The library folder “{name}” is offline. Try again once it's back.", name=target.name)))
 
     grab = Grab(
         book_id=book.id,
@@ -192,7 +201,7 @@ def run_import(
 
     ok = import_grab(session, grab, source)
     if not ok:
-        raise HTTPException(status_code=500, detail=grab.error or "import failed")
+        raise HTTPException(status_code=500, detail=grab.error or tr("import failed"))
 
     session.refresh(grab)
     # Like the queue watcher: tell Kavita / Audiobookshelf (if set up) to rescan.

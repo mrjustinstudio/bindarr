@@ -25,6 +25,10 @@ an upgrade (the better copy goes inside the library and the old one is left). Bi
 file was kept, not deleted, and writes a warning to the log.
 
 ### Security
+- Fixed: Bindarr read a request of any size, before sign-in too, so enough big ones could use
+  up its memory and stop it. Now no request over 1 MB is read (413). A cover upload (20 MB, which
+  had no limit), a reading-list CSV (20 MB) and a database to restore (2 GB) keep their own
+  limits, and their own words still answer first.
 - Fixed: a title, author or series of `..` could file a book outside the library folder,
   and a later upgrade or delete could then remove the library folder itself. Names can no
   longer climb out, every path is checked to stay inside the library, and the recycle bin

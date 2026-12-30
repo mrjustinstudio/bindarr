@@ -175,7 +175,7 @@ def create_list(payload: ImportListIn, session: Session = Depends(get_session)) 
     return _out(lst, {})
 
 
-@router.post("/csv", response_model=ImportListOut, status_code=201)
+@router.post("/csv", response_model=ImportListOut, status_code=201, max_body_size=MAX_CSV_BYTES + 1024 * 1024)
 async def upload_csv(
     file: UploadFile = File(...),
     name: str = Form(..., min_length=1, max_length=128),

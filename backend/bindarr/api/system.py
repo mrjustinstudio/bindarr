@@ -2668,7 +2668,11 @@ SQLITE_MAGIC = b"SQLite format 3\x00"
 RESTORE_PENDING_FILENAME = "bindarr.db.restore-pending"
 
 
-@router.post("/system/db/restore")
+# The biggest database a restore takes (2 GB).
+MAX_RESTORE = 2 * 1024**3
+
+
+@router.post("/system/db/restore", max_body_size=MAX_RESTORE + 1024 * 1024)
 async def db_restore(file: UploadFile) -> dict:
     """Stage an uploaded SQLite file for next-startup restore.
 
@@ -2694,13 +2698,18 @@ async def db_restore(file: UploadFile) -> dict:
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     # Stream the rest into the pending file. Don't trust an in-memory
     # read for arbitrarily large DBs.
-    with pending.open("wb") as out:
-        out.write(head)
-        while True:
-            chunk = await file.read(1024 * 1024)
-            if not chunk:
-                break
-            out.write(chunk)
+    size = len(head)
+    try:
+        with pending.open("wb") as out:
+            out.write(head)
+            while chunk := await file.read(1024 * 1024):
+                size += len(chunk)
+                if size > MAX_RESTORE:
+                    raise HTTPException(status_code=413, detail="That file is bigger than Bindarr takes (2 GB).")
+                out.write(chunk)
+    except BaseException:
+        pending.unlink(missing_ok=True)
+        raise
     return {
         "staged": True,
         "pending_path": str(pending),

@@ -68,7 +68,11 @@ _COVER_MIMES = {
 }
 
 
-@router.post("/{book_id}/cover", response_model=BookOut)
+# The biggest cover taken, as a cover fetched from an address (import_pipeline).
+MAX_COVER_UPLOAD = 20 * 1024 * 1024
+
+
+@router.post("/{book_id}/cover", response_model=BookOut, max_body_size=MAX_COVER_UPLOAD + 1024 * 1024)
 async def upload_cover(
     book_id: int,
     file: UploadFile,
@@ -96,9 +100,11 @@ async def upload_cover(
                 prior.unlink()
             except OSError:
                 pass
-    contents = await file.read()
+    contents = await file.read(MAX_COVER_UPLOAD + 1)
     if not contents:
         raise HTTPException(status_code=400, detail="empty upload")
+    if len(contents) > MAX_COVER_UPLOAD:
+        raise HTTPException(status_code=413, detail="The image is larger than 20 MB.")
     dest.write_bytes(contents)
     book.cover_url = f"/api/books/{book_id}/cover"
     session.commit()

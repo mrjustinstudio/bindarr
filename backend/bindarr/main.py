@@ -110,7 +110,15 @@ async def lifespan(app: FastAPI):
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
-app = FastAPI(title="Bindarr", version=__version__, lifespan=lifespan)
+# No request body is read past this, signed in or not: without a limit,
+# anyone who can reach Bindarr could send one of any size (to the sign-in
+# routes too) and it would be kept in memory. Bigger ones get 413. Everything
+# but the uploads is a few KB; those set their own, just above the route's
+# own check so its words answer first: a cover (api/books.py), a reading-list
+# CSV (api/import_lists.py) and a database to restore (api/system.py).
+MAX_BODY = 1024 * 1024
+
+app = FastAPI(title="Bindarr", version=__version__, lifespan=lifespan, max_body_size=MAX_BODY)
 
 # Order: CORS added first means it ends up innermost in Starlette's
 # request chain (the last add wins outermost). We want auth innermost

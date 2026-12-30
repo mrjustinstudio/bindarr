@@ -8,6 +8,7 @@ from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -153,6 +154,27 @@ async def _too_big(_request, _exc: OverflowError):
     from fastapi.responses import JSONResponse
 
     return JSONResponse(status_code=422, content=words.error_body(words.keep("That number is too big.")))
+
+
+def _validation_errors(exc: RequestValidationError) -> list[dict]:
+    """Where, what and which kind of mistake: never `input` or `ctx`. FastAPI's
+    own 422 repeats the input it turned down, so NaN or 1e999 (which JSON
+    can't hold) and a body nested thousands deep (past Python's recursion
+    limit when written) answered 500, and a typed password came back in the
+    answer. Plain values only, so writing it can't fail."""
+    out = []
+    for e in exc.errors():
+        loc = [p if isinstance(p, (str, int)) and not isinstance(p, bool) else str(p) for p in e.get("loc", ())]
+        out.append({"loc": loc, "msg": str(e.get("msg", "")), "type": str(e.get("type", ""))})
+    return out
+
+
+@app.exception_handler(RequestValidationError)
+async def _odd_input(_request, exc: RequestValidationError):
+    """FastAPI's 422, with only loc, msg and type (_validation_errors)."""
+    from fastapi.responses import JSONResponse
+
+    return JSONResponse(status_code=422, content={"detail": _validation_errors(exc)})
 
 
 @app.exception_handler(StarletteHTTPException)

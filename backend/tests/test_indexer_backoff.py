@@ -274,3 +274,28 @@ async def test_a_manual_grab_refusal_pauses_too_and_says_until_when(monkeypatch,
     with SessionLocal() as s:
         assert s.get(IndexerStatus, "PrivateBooks").failures == 1
     assert [e for e, _ in _reset_db] == ["indexer_paused"]
+
+
+async def test_a_passkey_in_the_clients_error_is_never_stored_or_sent(_reset_db):
+    """History shows Grab.error to Users too, and alerts carry it: a tracker's
+    download address in the client's error must lose its key."""
+    sent = _reset_db
+    book = _book()
+    ix = FakeIndexer([_r("Dan Simmons - Hyperion [EPUB]", "PublicBooks")])
+    err = "Client error '404 Not Found' for url 'https://tracker.invalid/download.php?id=1&torrent_pass=NOT-A-REAL-PASS'"
+    client = FakeClient(refuse={"PublicBooks": err})
+    await grab_sweep._grab_one(book, MediaFormat.EBOOK, None, ix, client)
+    with SessionLocal() as s:
+        failed = s.query(Grab).filter_by(status=GrabStatus.FAILED).one()
+        assert "NOT-A-REAL-PASS" not in failed.error and "torrent_pass=***" in failed.error
+    assert sent and all("NOT-A-REAL-PASS" not in str(ctx) for _, ctx in sent)
+
+
+async def test_a_refusal_is_still_seen_when_the_error_holds_a_key(_reset_db):
+    book = _book()
+    ix = FakeIndexer([_r("Dan Simmons - Hyperion [EPUB]", "PrivateBooks")])
+    client = FakeClient(refuse={"PrivateBooks": REFUSED_429 + " apikey=NOT-A-REAL-KEY"})
+    await grab_sweep._grab_one(book, MediaFormat.EBOOK, None, ix, client)
+    with SessionLocal() as s:
+        assert s.get(IndexerStatus, "PrivateBooks").paused_until is not None
+        assert "NOT-A-REAL-KEY" not in s.query(Grab).one().error

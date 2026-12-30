@@ -7,3 +7,9 @@
 500359eae450dbe042120f762e61f24cab3e1eca:backend/tests/test_logs.py:generic-api-key:22
 500359eae450dbe042120f762e61f24cab3e1eca:backend/tests/test_logs.py:generic-api-key:87
 500359eae450dbe042120f762e61f24cab3e1eca:backend/tests/test_logs.py:generic-api-key:173
+
+# The made-up value abcdef1234567890 in backend/tests/test_error_text.py, which only tests
+# that exception text and connection errors don't show a key. It is in the public history
+# (340a236), so each line is listed by its exact fingerprint. The test now uses NOT-A-REAL-KEY.
+340a236adef28fe439f907784ac29f56d57886fb:backend/tests/test_error_text.py:generic-api-key:14
+340a236adef28fe439f907784ac29f56d57886fb:backend/tests/test_error_text.py:generic-api-key:43

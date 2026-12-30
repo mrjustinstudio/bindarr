@@ -467,3 +467,34 @@ def test_the_library_check_asks_the_database_the_same_few_times_for_any_number_o
 
     few, many = statements(5), statements(40)
     assert len(many) - len(few) < 10, (len(few), len(many))
+
+
+def test_a_system_error_is_stored_as_our_own_sentence(tmp_path, monkeypatch):
+    """Grab.error is shown on Activity and History: an OSError's own text (paths,
+    the system's words) stays in the log, and a set sentence is stored."""
+    from bindarr.services import import_pipeline
+
+    download = tmp_path / "downloads" / "rpt"
+    _epub(download / "Ready Player Two.epub", "Ready Player Two (9781524761356)")
+
+    def boom(*_a, **_k):
+        raise PermissionError(13, "Permission denied", "C:/private/library/secret.epub")
+
+    monkeypatch.setattr(import_pipeline, "_import_ebook", boom)
+    with SessionLocal() as session:
+        book = _book(session, "Ready Player Two")
+        grab = _grab(session, book, "Ernest Cline - Ready Player Two [EPUB]")
+        assert import_grab(session, grab, download) is False
+        assert grab.error == import_pipeline.IMPORT_FAILED
+        assert "private" not in grab.error
+
+
+def test_our_own_import_sentences_are_kept(tmp_path):
+    download = tmp_path / "downloads" / "empty"
+    download.mkdir(parents=True)
+    (download / "notes.txt").write_text("x")
+    with SessionLocal() as session:
+        book = _book(session, "Ready Player Two")
+        grab = _grab(session, book, "Ernest Cline - Ready Player Two [EPUB]")
+        assert import_grab(session, grab, download) is False
+        assert grab.error.startswith("No ebook file")

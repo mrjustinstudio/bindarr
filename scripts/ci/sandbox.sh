@@ -67,16 +67,28 @@ start() {
 
 schemathesis_run() {
   # Schemathesis comes from the job's own venv (quality.yml), never the app's.
-  # Left out: sign out and making a new API key (the rest of the run would
-  # be quiet 401s).
+  # docs/openapi.json is the published part of the API: it leaves out sign-in,
+  # keys, users, Restart and Shut down, so nothing here can end the scan's
+  # key. They are left out by name too, in case one is ever published; the
+  # backend tests give them odd input instead (tests/test_left_out_routes.py).
+  # A run whose key stopped working answers only 401s and would pass, so
+  # "Authentication failed" in its report fails the job.
+  local out="$STATE/schemathesis.txt"
+  set +e
   "${ST:-st}" run docs/openapi.json --url "$URL" \
     --header "X-Api-Key: $(cat "$STATE/key")" \
     --checks not_a_server_error \
-    --exclude-path /api/auth/logout \
-    --exclude-path /api/security/api-key/generate \
+    --exclude-path-regex '^/api/(auth|users|security)(/|$)|^/api/system/(restart|shutdown|restore)' \
     --max-examples 25 --workers 1 --seed 20261230 \
     --suppress-health-check all \
-    --request-timeout 20
+    --request-timeout 20 2>&1 | tee "$out"
+  local code=${PIPESTATUS[0]}
+  set -e
+  if sed 's/\x1b\[[0-9;]*m//g' "$out" | grep -qi "authentication failed"; then
+    echo "::error::Schemathesis reported Authentication failed: its key stopped working, so most routes went untried"
+    return 1
+  fi
+  return "$code"
 }
 
 zap_run() {

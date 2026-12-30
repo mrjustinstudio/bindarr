@@ -265,6 +265,9 @@ async def bulk_retry(
         except Exception:  # noqa: BLE001
             log.warning("bulk retry: import of grab %s failed", grab.id, exc_info=True)
             errors.append(f"{grab.id}: " + tr("The import failed. The log has the details."))
+    # Admin only. errors holds set sentences, and grab.error, which import_grab only
+    # sets to Bindarr's own words (ImportProblem / OutsideLibrary) or IMPORT_FAILED.
+    # codeql[py/stack-trace-exposure]
     return {"retried": retried, "skipped": skipped, "errors": errors}
 
 

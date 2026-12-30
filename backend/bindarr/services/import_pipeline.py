@@ -30,6 +30,7 @@ from sqlalchemy.orm import Session
 from .. import runtime_config
 from ..models import Edition, Grab, GrabStatus, MediaFormat
 from ..organize import epub_meta, library_scan, recycle, render_path
+from ..organize.importer import OutsideLibrary
 from . import book_status, knobs, notifications
 from .matching import display_name, file_as, folder_title, language_code, same_title
 
@@ -41,7 +42,16 @@ COMIC_EXTS = {".cbz", ".cbr", ".cb7", ".pdf"}
 MAGAZINE_EXTS = {".pdf", ".epub", ".cbz", ".cbr"}
 MANGA_EXTS = {".cbz", ".cbr", ".cb7", ".epub", ".pdf", ".zip"}
 
-class WrongBook(RuntimeError):
+class ImportProblem(RuntimeError):
+    """An import that can't go ahead, in Bindarr's own words (no file of the
+    right kind, a read-only folder). Its text is stored in Grab.error and
+    shown; any other exception is stored as a set sentence (the log has it)."""
+
+
+IMPORT_FAILED = "The import failed: Bindarr couldn't read or write a file. The log has the details."
+
+
+class WrongBook(ImportProblem):
     """The download is not the book it was grabbed for (another title inside,
     or the very file another book already has). The release goes on the
     book's blocklist so the next sweep tries a different one."""
@@ -106,7 +116,7 @@ def _clear(destination: Path) -> None:
     """Move a file out of the way of its replacement. A file in a read-only
     library folder is never overwritten: the import stops instead."""
     if recycle.remove(destination, "Replaced by a better copy (upgrade)") == "kept":
-        raise RuntimeError(f"{destination.name} is in a read-only library folder; it was left as it is.")
+        raise ImportProblem(f"{destination.name} is in a read-only library folder; it was left as it is.")
 
 
 def _hardlink_or_copy_file(source: Path, destination: Path) -> None:
@@ -355,7 +365,9 @@ def import_grab(session: Session, grab: Grab, content_path: Path) -> bool:
     except Exception as e:
         log.exception("import failed for grab %d", grab.id)
         grab.status = GrabStatus.FAILED
-        grab.error = str(e)
+        # Only Bindarr's own sentences are kept: an OSError's text holds paths
+        # and the system's words. The traceback is in the log above.
+        grab.error = str(e) if isinstance(e, (ImportProblem, OutsideLibrary)) else IMPORT_FAILED
         if isinstance(e, WrongBook) and grab.release_title:
             from . import blocklist
 
@@ -376,7 +388,7 @@ def import_grab(session: Session, grab: Grab, content_path: Path) -> bool:
 def _import_ebook(session: Session, grab: Grab, content_path: Path) -> Edition:
     source = find_ebook_file(content_path)
     if source is None:
-        raise RuntimeError(
+        raise ImportProblem(
             f"No ebook file (epub/mobi/azw/pdf) found in {content_path}"
         )
     if source.suffix.lower() == ".epub":
@@ -392,7 +404,7 @@ def _import_ebook(session: Session, grab: Grab, content_path: Path) -> Edition:
 def _import_comic(session: Session, grab: Grab, content_path: Path) -> Edition:
     source = find_comic_file(content_path)
     if source is None:
-        raise RuntimeError(
+        raise ImportProblem(
             f"No comic file (cbz/cbr/cb7/pdf) found in {content_path}"
         )
     return _import_single_file(session, grab, MediaFormat.COMIC, source)
@@ -401,7 +413,7 @@ def _import_comic(session: Session, grab: Grab, content_path: Path) -> Edition:
 def _import_magazine(session: Session, grab: Grab, content_path: Path) -> Edition:
     source = find_magazine_file(content_path)
     if source is None:
-        raise RuntimeError(
+        raise ImportProblem(
             f"No magazine file (pdf/epub/cbz/cbr) found in {content_path}"
         )
     return _import_single_file(session, grab, MediaFormat.MAGAZINE, source)
@@ -431,7 +443,7 @@ def _import_manga(session: Session, grab: Grab, content_path: Path) -> Edition:
 
     files = _manga_files(content_path)
     if not files:
-        raise RuntimeError(f"No manga file (cbz/cbr/cb7/epub/pdf) found in {content_path}")
+        raise ImportProblem(f"No manga file (cbz/cbr/cb7/epub/pdf) found in {content_path}")
     it = manga.item_of(grab.book)
     source = None
     if it is not None:
@@ -449,7 +461,7 @@ def _import_manga(session: Session, grab: Grab, content_path: Path) -> Edition:
             source = files[0]
         else:
             what = manga.item_title("", it[0], it[1]).strip() if it else "this volume"
-            raise RuntimeError(f"No file for {what} among the {len(files)} files in {content_path}")
+            raise ImportProblem(f"No file for {what} among the {len(files)} files in {content_path}")
     edition = _import_single_file(session, grab, MediaFormat.MANGA, source)
     if it is not None and len(files) > 1:
         _import_manga_pack(session, grab, files, source, it[0])
@@ -525,7 +537,7 @@ def _import_single_file(
 
 def _import_audiobook(session: Session, grab: Grab, content_path: Path) -> Edition:
     if not has_audiobook_content(content_path):
-        raise RuntimeError(
+        raise ImportProblem(
             f"No audiobook files (m4b/mp3/flac/opus/ogg/aac) found in {content_path}"
         )
     edition, old_path = _resolve_edition(session, grab.book_id, MediaFormat.AUDIOBOOK)

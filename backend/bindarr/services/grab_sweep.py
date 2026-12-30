@@ -34,6 +34,7 @@ from ..models import Book, BookStatus, Edition, Grab, GrabStatus, MediaFormat
 from . import book_status, intervals, loop_status, notifications
 from . import blocklist, indexer_status, magazines, manga, search_backoff, seeding
 from .import_pipeline import extract_info_hash, opf_for_edition
+from .logbuffer import redact
 from .matching import release_matches
 from .quality import QualityProfile, get_profile, get_profile_for
 
@@ -617,11 +618,15 @@ async def _grab_one(
             resolved_hash = await client.add(url, category="bindarr")
         except Exception as e:
             log.warning("grab sweep: %s add failed for %s [%s]: %s", client.name, query, format_kind, e)
-            error = str(e)[:1990]
+            raw = str(e)
+            # Stored and shown in History (Users too) and sent in alerts: the
+            # client's error can hold the tracker's download address with its
+            # passkey, so keys are blanked. The refusal check reads the raw text.
+            error = redact(raw)[:1990]
             # An indexer that refuses (429 or 5xx) is paused as a whole and the
             # release is only set aside: the fault is the indexer's. One
             # "indexer paused" alert replaces a grab_failed for every release.
-            refused = indexer_status.is_refusal(error)
+            refused = indexer_status.is_refusal(raw)
             if refused:
                 status = indexer_status.record_failure(session, release.indexer, error)
                 if status is not None:
@@ -646,7 +651,7 @@ async def _grab_one(
                     cover_url=book.cover_url,
                     format=format_kind,
                     release_title=release.title,
-                    reason=f"{client.label} rejected the release: {e}",
+                    reason=f"{client.label} rejected the release: {error}",
                 )
             # --- Remember the failure (shown in History). The release goes on
             # the blocklist so later sweeps skip it, except after an indexer's

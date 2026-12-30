@@ -60,6 +60,14 @@ changes it, and everything you set up keeps working. Two things to know:
   `metadata_keys_refused` in `GET /api/settings`).
 
 ### Security
+- Fixed (also in 0.7.1): a request body holding NaN, Infinity, a number like 1e999 or
+  thousands of nested brackets made every route that takes a body answer with a server
+  error instead of saying the input was wrong. It now answers 422, which says where and
+  what is wrong but no longer repeats what was sent (a typed password came back in it).
+- Fixed (also in 0.7.1): when the download client refused a release, its own error went into
+  History and the grab-failed alert as it was, and it can hold the tracker's download address
+  with your passkey. Keys and passkeys are now blanked first. A failed import shows Bindarr's
+  own sentence; a system error's text (paths) stays in the log.
 - Fixed: each health check (`/api/health`, which is open, System → Status and the dashboard)
   left a row in the database, so an uptime monitor, or anyone who could reach the address, grew
   the database and its backups. The check now writes and deletes in one go, `/api/health` keeps

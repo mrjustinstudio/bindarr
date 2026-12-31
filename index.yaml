@@ -5,8 +5,39 @@ entries:
       artifacthub.io/license: GPL-3.0-or-later
       category: Media
     apiVersion: v2
+    appVersion: 0.8.0-beta.2
+    created: "2026-12-31T02:47:17.285875588Z"
+    description: '*arr-style manager for ebooks, audiobooks, comics, and magazines.
+      A single Book row can want multiple formats simultaneously (e.g. ebook + audiobook).
+      Pairs with Prowlarr + qBittorrent. '
+    digest: 709e4909b8eec3e9e63716134608a0e9f28b3f1812b6b552d4d1854571bf6b84
+    home: https://github.com/mrjustinstudio/bindarr
+    icon: https://raw.githubusercontent.com/mrjustinstudio/bindarr/main/frontend/public/icon.svg
+    keywords:
+    - books
+    - ebooks
+    - audiobooks
+    - comics
+    - magazines
+    - arr
+    - media
+    - self-hosted
+    maintainers:
+    - name: The Bindarr maintainers
+      url: https://github.com/mrjustinstudio
+    name: bindarr
+    sources:
+    - https://github.com/mrjustinstudio/bindarr
+    type: application
+    urls:
+    - https://mrjustinstudio.github.io/bindarr/bindarr-0.8.0-beta.2.tgz
+    version: 0.8.0-beta.2
+  - annotations:
+      artifacthub.io/license: GPL-3.0-or-later
+      category: Media
+    apiVersion: v2
     appVersion: 0.8.0-beta.1
-    created: "2026-12-30T23:29:35.399410594Z"
+    created: "2026-12-31T02:47:17.28560781Z"
     description: '*arr-style manager for ebooks, audiobooks, comics, and magazines.
       A single Book row can want multiple formats simultaneously (e.g. ebook + audiobook).
       Pairs with Prowlarr + qBittorrent. '
@@ -37,7 +68,7 @@ entries:
       category: Media
     apiVersion: v2
     appVersion: 0.7.2
-    created: "2026-12-30T23:29:35.399134041Z"
+    created: "2026-12-31T02:47:17.285330167Z"
     description: '*arr-style manager for ebooks, audiobooks, comics, and magazines.
       A single Book row can want multiple formats simultaneously (e.g. ebook + audiobook).
       Pairs with Prowlarr + qBittorrent. '
@@ -68,7 +99,7 @@ entries:
       category: Media
     apiVersion: v2
     appVersion: 0.7.1
-    created: "2026-12-30T23:29:35.398813893Z"
+    created: "2026-12-31T02:47:17.285071602Z"
     description: '*arr-style manager for ebooks, audiobooks, comics, and magazines.
       A single Book row can want multiple formats simultaneously (e.g. ebook + audiobook).
       Pairs with Prowlarr + qBittorrent. '
@@ -99,7 +130,7 @@ entries:
       category: Media
     apiVersion: v2
     appVersion: 0.7.0
-    created: "2026-12-30T23:29:35.398509718Z"
+    created: "2026-12-31T02:47:17.284704226Z"
     description: '*arr-style manager for ebooks, audiobooks, comics, and magazines.
       A single Book row can want multiple formats simultaneously (e.g. ebook + audiobook).
       Pairs with Prowlarr + qBittorrent. '
@@ -125,4 +156,4 @@ entries:
     urls:
     - https://mrjustinstudio.github.io/bindarr/bindarr-0.7.0.tgz
     version: 0.7.0
-generated: "2026-12-30T23:29:35.398007849Z"
+generated: "2026-12-31T02:47:17.284204732Z"

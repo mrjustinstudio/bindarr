@@ -479,5 +479,6 @@
   "Bindarr couldn't read the library disk. The log has the details.": "Bindarr n'a pas pu lire le disque de la bibliothèque. Les détails sont dans le journal.",
   "Bindarr couldn't write to its database. The log has the details.": "Bindarr n'a pas pu écrire dans sa base de données. Les détails sont dans le journal.",
   "The download client didn't answer. The log has the details.": "Le client de téléchargement n'a pas répondu. Les détails sont dans le journal.",
-  "The import failed. The log has the details.": "L'importation a échoué. Les détails sont dans le journal."
+  "The import failed. The log has the details.": "L'importation a échoué. Les détails sont dans le journal.",
+  "That was saved twice at the same moment. Reload the page and try again.": "Ceci a été enregistré deux fois au même moment. Rechargez la page et réessayez."
 }

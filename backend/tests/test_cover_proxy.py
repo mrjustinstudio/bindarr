@@ -165,6 +165,10 @@ def test_only_web_addresses_are_fetched(monkeypatch, url):
     "2002:c0a8:010a::1", "224.0.0.1",
     # NAT64: the well-known prefix unwraps to the IPv4 address inside it
     "64:ff9b::c0a8:101", "64:ff9b::7f00:1", "64:ff9b::a00:5", "64:ff9b:1::c0a8:101",
+    # The same inside the old IPv4-compatible form and IPv4-translated
+    "::7f00:1", "::c0a8:10a", "::a9fe:a9fe", "::ffff:0:7f00:1", "::ffff:0:c0a8:10a",
+    # Site-local, withdrawn but maybe still used inside a network
+    "fec0::1",
 ])
 def test_a_name_that_points_at_home_is_refused(monkeypatch, ip):
     _names(monkeypatch, {"nas.example.org": [ip]})
@@ -412,3 +416,59 @@ def test_nat64_of_a_public_address_is_still_public():
     from bindarr.services import cover_proxy
     assert cover_proxy._is_public(ipaddress.ip_address("64:ff9b::808:808"))
     assert not cover_proxy._is_public(ipaddress.ip_address("64:ff9b::c0a8:101"))
+
+
+@pytest.mark.parametrize("ip", ["64:ff9b::5db8:d70e", "::ffff:0:5db8:d70e", "::5db8:d70e"])
+def test_a_public_address_inside_ipv6_is_fetched(monkeypatch, ip):
+    _names(monkeypatch, {SITE: [ip]})  # 93.184.215.14 inside
+    calls = _site(monkeypatch, _png)
+    with TestClient(app) as c:
+        assert _get(c, f"https://{SITE}/1.png").status_code == 200
+    assert calls[0].url.host == ip
+
+
+@pytest.mark.parametrize(("name", "written"), [
+    ("bücher.example", "xn--bcher-kva.example"),
+    # As browsers write it (IDNA 2008), not strasse.de, another site.
+    ("straße.de", "xn--strae-oqa.de"),
+])
+def test_a_name_beyond_ascii_goes_in_its_ascii_form(monkeypatch, name, written):
+    # The Host header and TLS take ASCII only: it was a 500.
+    _names(monkeypatch, {written: [PUBLIC]})
+    calls = _site(monkeypatch, _png)
+    with TestClient(app) as c:
+        assert _get(c, f"https://{name}/1.png").status_code == 200
+    assert calls[0].headers["host"] == written
+    assert calls[0].extensions["sni_hostname"] == written
+
+
+@pytest.mark.parametrize("url", [
+    "https://a..b/1.png",
+    "https://" + "a" * 70 + ".example/1.png",
+    "https://\u2603.example/1.png",
+    # Control characters can't be sent: these were a 500.
+    "https://covers.example.org/a\x01b.png",
+    "https://covers.example.org/a\tb.png",
+    "https://covers.example.org/a\x7fb.png",
+])
+def test_an_address_that_cant_be_sent_is_refused(monkeypatch, url):
+    _names(monkeypatch, {SITE: [PUBLIC]})
+    calls = _site(monkeypatch, _png)
+    with TestClient(app) as c:
+        r = _get(c, url)
+    assert r.status_code == 400 and r.json()["detail"] == "No picture."
+    assert calls == []
+
+
+def test_a_redirect_to_an_address_that_cant_be_sent_is_no_picture(monkeypatch):
+    # httpx itself turns it down (a broken answer from the site): 502, never 500.
+    _names(monkeypatch, {SITE: [PUBLIC]})
+
+    def handler(request):
+        return httpx.Response(302, headers={"location": "/a\x01b.png"})
+
+    calls = _site(monkeypatch, handler)
+    with TestClient(app) as c:
+        r = _get(c, f"https://{SITE}/1.png")
+    assert r.status_code == 502 and r.json()["detail"] == "No picture."
+    assert len(calls) == 1

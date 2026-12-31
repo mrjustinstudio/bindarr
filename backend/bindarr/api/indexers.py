@@ -7,6 +7,7 @@ from ..db import get_session
 from ..indexers import ProwlarrIndexer, ProwlarrUnavailable
 from ..services import indexer_status
 from ..services.connection_tests import record_test
+from ..services.logbuffer import error_text
 from ..words import tr
 
 router = APIRouter()
@@ -40,7 +41,7 @@ async def test_prowlarr() -> dict:
         )
     except httpx.HTTPError as e:
         return record_test(
-            "prowlarr", {"ok": False, "error": tr("Connection failed: {reason}", reason=str(e))}
+            "prowlarr", {"ok": False, "error": tr("Connection failed: {reason}", reason=error_text(e))}
         )
 
     return record_test("prowlarr", {"ok": True, **info})
@@ -72,7 +73,7 @@ async def prowlarr_indexers() -> dict:
         return {
             "indexers": [],
             "selected": selected,
-            "error": tr("Connection failed: {reason}", reason=str(e)),
+            "error": tr("Connection failed: {reason}", reason=error_text(e)),
         }
     return {"indexers": items, "selected": selected, "error": None}
 

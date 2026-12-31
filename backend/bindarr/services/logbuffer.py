@@ -60,6 +60,18 @@ def redact(text: str) -> str:
     return text
 
 
+# A web address in an error: its sign-in part, path and query can hold a key,
+# a passkey or a webhook's secret (Discord keeps it in the path).
+_ADDRESS = re.compile(r"(https?://)(?:[^/\s'\"@]*@)?([^/\s'\"?#]+)[^\s'\"]*", re.IGNORECASE)
+
+
+def error_text(e: BaseException | str) -> str:
+    """An exception's text, safe to show or store: keys blanked (redact) and
+    every web address cut to its scheme and host (http://qbit:8080/...)."""
+    text = redact(str(e))
+    return _ADDRESS.sub(lambda m: f"{m.group(1)}{m.group(2)}/…", text)
+
+
 def level_number(name: str | None) -> int:
     """Numeric level for a name like ``"warning"``; 0 for blank or unknown."""
     if not name:

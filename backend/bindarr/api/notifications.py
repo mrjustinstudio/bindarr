@@ -9,6 +9,7 @@ from .. import notifications as extra
 from .. import runtime_config
 from ..db import get_session
 from ..models import NotificationLog
+from ..services.logbuffer import error_text
 from ..services.notifications import BUILTIN_CHANNELS, _builtin_senders, _send_discord, _send_webhook, test_channel
 from ..words import tr
 from .download_clients import shown_field
@@ -62,7 +63,7 @@ def _result(send_coro, label: str):
                 "error": tr("{client} returned {status}", client=label, status=e.response.status_code),
             }
         except httpx.HTTPError as e:
-            return {"ok": False, "error": tr("Connection failed: {reason}", reason=str(e))}
+            return {"ok": False, "error": tr("Connection failed: {reason}", reason=error_text(e))}
         return {"ok": True}
     return run()
 

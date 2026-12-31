@@ -154,11 +154,15 @@ def delete_folder(folder_id: int, request: Request, session: Session = Depends(g
 def set_defaults(payload: dict[str, int | None], request: Request,
                  session: Session = Depends(get_session)) -> dict:
     """Where new files of each kind go when nothing more specific is chosen."""
+    # Every kind is checked first, then all are saved in one transaction:
+    # one wrong kind or folder saves none of them.
+    to_save: dict[str, str] = {}
     for kind, folder_id in payload.items():
         if kind not in lf.KINDS:
             raise FolderError(tr("“{kind}” isn't a kind of book Bindarr knows.", kind=kind))
         f = lf.check_writable(session, folder_id)
-        runtime_config.set_(lf.DEFAULT_KEY.format(kind=kind), str(f.id) if f is not None else "")
+        to_save[lf.DEFAULT_KEY.format(kind=kind)] = str(f.id) if f is not None else ""
+    runtime_config.set_many(to_save)
     users.record(session, who(request), "changed where new books go")
     session.commit()
     return {"defaults": {k: lf.effective_default(session, k) for k in lf.KINDS}}

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from ..models import MediaFormat, SearchState
@@ -77,15 +78,19 @@ def record(session: Session, book_id: int, fmt: MediaFormat, found: bool | None,
     """Note a search. found=True resets the misses, False adds one, None (the search
     itself failed, e.g. Prowlarr down) only stamps the time. Caller commits."""
     now = now or datetime.now()
+    # Insert-or-keep in one statement: the sweep and a Wanted search can
+    # note the same book at once.
+    session.flush()
+    session.execute(
+        sqlite_insert(SearchState).values(book_id=book_id, format=fmt, misses=0)
+        .on_conflict_do_nothing(index_elements=[SearchState.book_id, SearchState.format])
+    )
     st = (
         session.query(SearchState)
         .filter(SearchState.book_id == book_id, SearchState.format == fmt)
-        .first()
+        .populate_existing()
+        .one()
     )
-    if st is None:
-        st = SearchState(book_id=book_id, format=fmt, misses=0)
-        session.add(st)
-        session.flush()  # the session may not autoflush; a second record() must see it
     st.last_searched_at = now
     if found is True:
         st.misses = 0

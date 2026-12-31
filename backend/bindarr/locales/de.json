@@ -473,5 +473,6 @@
   "Bindarr couldn't read the library disk. The log has the details.": "Bindarr konnte das Bibliothekslaufwerk nicht lesen. Details stehen im Protokoll.",
   "Bindarr couldn't write to its database. The log has the details.": "Bindarr konnte nicht in seine Datenbank schreiben. Details stehen im Protokoll.",
   "The download client didn't answer. The log has the details.": "Der Download-Client hat nicht geantwortet. Details stehen im Protokoll.",
-  "The import failed. The log has the details.": "Der Import ist fehlgeschlagen. Details stehen im Protokoll."
+  "The import failed. The log has the details.": "Der Import ist fehlgeschlagen. Details stehen im Protokoll.",
+  "That was saved twice at the same moment. Reload the page and try again.": "Das wurde im selben Moment zweimal gespeichert. Lade die Seite neu und versuche es noch einmal."
 }

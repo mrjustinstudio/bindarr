@@ -6,6 +6,48 @@ What changes in each version of Bindarr. The format follows
 
 ## [Unreleased]
 
+## [0.8.0-beta.2] - 2026-12-30
+
+A small beta on top of 0.8.0-beta.1. It carries two security fixes (the manual grab's passkey
+and the cover proxy, the first two below) that affect 0.8.0-beta.1 only: 0.7.2 and older have
+neither the cover proxy nor that alert.
+
+### Changed
+- Settings: the bar with Save changes and Discard stays at the top of the page while you
+  scroll, as Radarr's toolbar does, so you can save from anywhere on a long page. A field you
+  reach with Tab stops below the bar, not under it. On a narrow window with very large text,
+  where the bar would take more than a quarter of the screen, it scrolls away as before.
+- Fixed: saving the same thing twice at the same moment gave a server error. A double click
+  on Save changes, or a person and a background job together, could do it: the first save
+  of a new setting, adding the same new book twice, a reading list synced by hand while
+  its 12-hour sync ran, an indexer or a book noted twice at once, or two admins adding the
+  same user name. Each now saves once (the user name says it's taken). Save changes saves
+  only once however fast you click, and a form's settings are saved together or not at all,
+  never half. Anything like it still unknown answers "saved twice at the same moment"
+  instead of a server error, and goes in the log.
+
+### Security
+- Fixed: a manual grab the indexer refused kept the download client's error, which can hold
+  the tracker's download address with your passkey, for System > Status and sent it in the
+  "indexer paused" alert. Keys and passkeys are now blanked there too, and errors earlier
+  versions stored (History, the blocklist, indexer pauses) are blanked when Bindarr starts.
+- Fixed: the cover proxy, which fetches a cover's address for anyone signed in, took an IPv4
+  address written inside IPv6 the old ways (`::192.168.1.10`, `::ffff:0:192.168.1.10`) and
+  site-local addresses (`fec0::/10`) as public, so a cover address could reach a machine on
+  your home network. The address inside is checked now, and site-local is refused.
+- Fixed: a cover address with a control character in it, or a site name with letters beyond
+  ASCII (`bücher.example`), answered with a server error. A name like that is now written in
+  its ASCII form as browsers write it (`straße.de` stays `straße.de`, not `strasse.de`), and
+  a control character is refused.
+- Fixed: when a connection failed (the Prowlarr test and its indexer list, a notification
+  test, the download client in Activity, a manual search or grab), the message on screen
+  kept the whole address the request went to. A webhook's secret (Discord keeps it in the
+  address), a sign-in written into the address or a key in it could show there. The message
+  now names only the site (`http://qbit:8080/…`), and keys are blanked.
+- Fixed: when saving to the database failed, the error in the log (the log file, System >
+  Logs) listed the values being saved, which can be a key or a password. Bindarr's database
+  connection now leaves the values out of every error it writes.
+
 ## [0.8.0-beta.1] - 2026-12-30
 
 A beta: the image tag is `:beta` (or `:0.8.0-beta.1`); `:latest` stays on 0.7.1.
@@ -324,6 +366,36 @@ changes it, and everything you set up keeps working. Two things to know:
   every page meets WCAG AA contrast.
 - Releases: a tag with a hyphen (`v1.0.0-rc1`) is published as a pre-release and doesn't move
   the image's `latest` tag or the Homebrew tap.
+
+## [0.7.2] - 2026-12-30
+
+A security fix. What to do:
+
+1. Update. Nothing to change after: on its first start 0.7.2 tidies what 0.7.1 left behind
+   (below), and does nothing more on later starts.
+2. If you use a private tracker and Bindarr sends alerts (Discord or any other channel), look
+   back through the "grab failed" alerts for a download address with your passkey in it. If
+   you find one, and anyone else can read that channel, reset your passkey on the tracker's
+   site. Bindarr can't take back an alert already sent.
+
+### Security
+- Fixed: when the download client refused a release, its error was stored in History and the
+  blocklist, and sent in the "grab failed" alert, as it was. That error can hold the tracker's
+  download address with your passkey. Who is affected: anyone whose client refused a release
+  from a tracker that puts the passkey in the address; the passkey could be read in History and the
+  blocklist by anyone who could open Bindarr (anyone on the network, with sign-in off), and by
+  anyone who could read the alert's channel. Keys and passkeys are now
+  blanked first, and on its first start 0.7.2 blanks them in errors already stored.
+- Fixed: each health check (System, and the dashboard on every visit) left a row in Bindarr's
+  settings. Who is affected: with sign-in on, only people signed in could call it, one row per
+  visit. With sign-in off (an install kept open since 0.7.0, or one set to no sign-in), anyone
+  who could reach Bindarr's address could add rows as fast as they liked and grow the database.
+  The check now leaves nothing behind, and 0.7.2 removes the old rows when it starts.
+- Fixed: a request body holding NaN, Infinity, a number like 1e999 or thousands of nested
+  brackets made Bindarr answer with a server error instead of saying the input was wrong, on
+  every route that takes a body, sign-in included, so anyone who could reach the address could
+  cause them. It now answers 400 or 422. The 422 no longer repeats what was sent, so a mistyped
+  form's password isn't sent back to the browser (or kept by a proxy that logs answers).
 
 ## [0.7.1] - 2026-12-30
 

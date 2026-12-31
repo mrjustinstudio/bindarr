@@ -15,6 +15,7 @@ from __future__ import annotations
 import re
 from datetime import UTC, datetime, timedelta
 
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from ..models import IndexerStatus
@@ -62,10 +63,11 @@ def record_failure(session: Session, name: str | None, error: str, now: datetime
     if not name:
         return None
     now = now or utcnow()
-    row = session.get(IndexerStatus, name)
-    if row is None:
-        row = IndexerStatus(name=name, failures=0)
-        session.add(row)
+    # Insert-or-keep in one statement: a manual grab and the sweep can both
+    # count a refusal from the same indexer at once.
+    session.execute(sqlite_insert(IndexerStatus).values(name=name, failures=0)
+                    .on_conflict_do_nothing(index_elements=[IndexerStatus.name]))
+    row = session.get(IndexerStatus, name, populate_existing=True)
     row.failures = (row.failures or 0) + 1
     row.paused_until = now + pause_for(row.failures)
     row.last_error = (error or "")[:1000]

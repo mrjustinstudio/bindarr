@@ -8,7 +8,7 @@ What sets it apart: **one book can want several formats at once.** Ask for the e
 audiobook of the same title and Bindarr grabs and imports each on its own, on one book, with
 nothing to keep in sync.
 
-> **Beta.** 0.7.1 is the current release, and 0.8.0-beta.1 is the next one to try (the
+> **Beta.** 0.7.2 is the current release, and 0.8.0-beta.2 is the next one to try (the
 > `:beta` image tag). Bindarr has run every day on one home server for
 > months, but many integrations (see [Help](#help)) have only been tested against fakes so
 > far. Reports are very welcome.

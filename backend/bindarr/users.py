@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .models import AuditEvent, SignIn, User
@@ -282,7 +283,11 @@ def add_user(session: Session, actor: Who, name: str, password: str, role: str =
     u = User(username=name, username_key=name.lower(), password_hash=_hash(password), role=role,
              session_version=new_session_version())
     session.add(u)
-    session.flush()
+    try:
+        session.flush()
+    except IntegrityError as e:  # the same name added twice at once
+        session.rollback()
+        raise UserError("Someone already has that name.") from e
     record(session, actor, "user added", name, f"role {role}")
     session.commit()
     return u

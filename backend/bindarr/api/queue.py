@@ -10,6 +10,7 @@ from ..db import get_session
 from ..download import DownloadClientUnavailable, get_active_client
 from ..models import Book, BookStatus, Grab, GrabStatus
 from ..services import path_mappings
+from ..services.logbuffer import error_text
 from ..services.import_pipeline import import_grab
 from ..services.queue_watcher import MANAGED_CATEGORY, poll_once
 from ..words import tr
@@ -313,7 +314,7 @@ async def retry_grab(
     except Exception as e:
         raise HTTPException(
             status_code=502,
-            detail=tr("{client} connection failed: {reason}", client=client.label, reason=str(e)),
+            detail=tr("{client} connection failed: {reason}", client=client.label, reason=error_text(e)),
         ) from e
 
     match = next((t for t in torrents if t.client_id == grab.info_hash), None)

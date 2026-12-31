@@ -15,7 +15,9 @@ class Base(DeclarativeBase):
 
 def _engine():
     settings.data_dir.mkdir(parents=True, exist_ok=True)
-    return create_engine(f"sqlite:///{settings.db_path}", echo=False, future=True)
+    # hide_parameters: a database error never prints the values it was
+    # saving ("[parameters: ...]"), which can be a key or a password.
+    return create_engine(f"sqlite:///{settings.db_path}", echo=False, future=True, hide_parameters=True)
 
 
 engine = _engine()

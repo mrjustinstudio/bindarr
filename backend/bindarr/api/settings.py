@@ -558,6 +558,9 @@ def update_settings(payload: SettingsUpdate) -> SettingsView:
                     "That isn't a {site} key: paste the key itself. Nothing was saved.",
                     site=key_health.SITES[site][1]))
             data[setting] = cleaned
+    # Every key of the form is saved in one transaction: a failure halfway
+    # leaves the settings as they were, never half saved.
+    to_save: dict[str, str | None] = {}
     for key, value in data.items():
         if key not in WRITABLE_KEYS:
             continue
@@ -580,13 +583,11 @@ def update_settings(payload: SettingsUpdate) -> SettingsView:
             value = ",".join(str(i) for i in dict.fromkeys(value or []) if i >= 0)
         if key in EXTRA_KEYS and isinstance(value, bool):
             value = "true" if value else "false"
-        if value is None or value == "":
-            runtime_config.set_(key, None)
-        else:
-            runtime_config.set_(key, str(value))
-        for site, (site_key, _name) in key_health.SITES.items():
-            if key == site_key:
-                key_health.clear(site)  # a new key (or none) starts afresh
+        to_save[key] = None if value is None or value == "" else str(value)
+    runtime_config.set_many(to_save)
+    for site, (site_key, _name) in key_health.SITES.items():
+        if site_key in to_save:
+            key_health.clear(site)  # a new key (or none) starts afresh
     return _view()
 
 

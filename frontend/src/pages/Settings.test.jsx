@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { useContext } from 'react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter, RouterProvider, createMemoryRouter } from 'react-router';
 
 const getJSON = vi.fn();
@@ -76,6 +77,33 @@ describe('Settings shell', () => {
     fireEvent.click(screen.getByText('Try again'));
     expect(await screen.findByText('tab body')).toBeTruthy();
     expect(screen.getByText('No changes')).toBeTruthy();
+  });
+});
+
+describe('Save changes', () => {
+  function Stager() {
+    const { save } = useContext(SettingsContextForTests);
+    return <button type="button" onClick={() => save({ url_base: '/made-up' })}>stage</button>;
+  }
+
+  it('a double click saves once, and the button is off until the save answers', async () => {
+    getJSON.mockResolvedValue({});
+    let answer;
+    putJSON.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    const router = createMemoryRouter(
+      [{ path: '/settings', element: <Settings />, children: [{ path: 'host', element: <Stager /> }] }],
+      { initialEntries: ['/settings/host'] },
+    );
+    render(<><RouterProvider router={router} /><Toasts /></>);
+    fireEvent.click(await screen.findByRole('button', { name: 'stage' }));
+    const saveButton = await screen.findByRole('button', { name: /Save changes/ });
+    // Both clicks before React draws again, as a fast double click does.
+    act(() => { saveButton.click(); saveButton.click(); });
+    expect(putJSON).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.getByRole('button', { name: /Sav/ })).toBeDisabled());
+    answer({});
+    await waitFor(() => expect(screen.getByRole('button', { name: /No changes/ })).toBeDisabled());
+    expect(putJSON).toHaveBeenCalledTimes(1);
   });
 });
 

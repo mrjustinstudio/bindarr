@@ -77,7 +77,12 @@ def check_url(url: str) -> tuple[str, str, int, str]:
     if len(url) > 2048:
         raise CoverRefused("too long")
     try:
-        parts = urlsplit(url.strip())
+        url = url.strip()
+        # No control characters: httpx can't send them (a written-out %01 is
+        # fine, it's sent as it is).
+        if any(ch < " " or ch == "\x7f" for ch in url):
+            raise ValueError("a control character")
+        parts = urlsplit(url)
         port = parts.port
     except ValueError as e:
         raise CoverRefused("not a web address") from e
@@ -90,26 +95,54 @@ def check_url(url: str) -> tuple[str, str, int, str]:
     if port not in PORTS[scheme]:
         raise CoverRefused("not a usual web port")
     path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
-    return scheme, parts.hostname.lower().rstrip("."), port, path
+    return scheme, _ascii_host(parts.hostname.lower().rstrip(".")), port, path
 
 
-# NAT64's well-known prefix (RFC 6052): 64:ff9b::c0a8:101 reaches 192.168.1.1 on a
-# network with NAT64, yet Python counts the whole prefix as global. Its local-use
-# prefix 64:ff9b:1::/48 (RFC 8215) can embed an IPv4 address at several lengths,
-# so it is refused outright.
-_NAT64 = ipaddress.IPv6Network("64:ff9b::/96")
+def _ascii_host(host: str) -> str:
+    """`host` as the Host header and TLS need it: a name with letters beyond
+    ASCII (bücher.example) in its ASCII form (xn--bcher-kva.example), by the
+    same rules as httpx and browsers (IDNA 2008: straße.de stays itself,
+    xn--strae-oqa.de, not strasse.de). Refused if it can't be one. (From
+    Requestarr, 451f6d2.)"""
+    try:
+        ipaddress.ip_address(host)
+        return host
+    except ValueError:
+        pass
+    try:
+        ascii_host = httpx.URL(f"http://{host}/").raw_host.decode("ascii")
+    except (httpx.InvalidURL, UnicodeError) as e:
+        raise CoverRefused("not a web address") from e
+    if len(ascii_host) > 253 or not all(0 < len(label) <= 63 for label in ascii_host.split(".")):
+        raise CoverRefused("not a web address")
+    return ascii_host
+
+
+# IPv6 addresses that carry an IPv4 address in their last 32 bits, which
+# Python counts as public: NAT64's well-known prefix (RFC 6052; 64:ff9b::c0a8:101
+# reaches 192.168.1.1 on a network with NAT64), the old IPv4-compatible form
+# (::a.b.c.d) and IPv4-translated (::ffff:0:a.b.c.d, RFC 2765). The address
+# inside is what's checked. NAT64's local-use prefix 64:ff9b:1::/48 (RFC 8215)
+# can embed an IPv4 address at several lengths, so it is refused outright, as is
+# site-local fec0::/10 (withdrawn, but a network may still use it inside).
+_IPV4_INSIDE = tuple(ipaddress.IPv6Network(n) for n in ("64:ff9b::/96", "::/96", "::ffff:0:0:0/96"))
 _NAT64_LOCAL = ipaddress.IPv6Network("64:ff9b:1::/48")
+_SITE_LOCAL = ipaddress.IPv6Network("fec0::/10")
 
 
-def _nat64(ip: ipaddress.IPv6Address) -> ipaddress.IPv4Address | None:
-    return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF) if ip in _NAT64 else None
+def _inner_ipv4(ip: ipaddress.IPv6Address) -> ipaddress.IPv4Address | None:
+    if ip.ipv4_mapped or ip.sixtofour:
+        return ip.ipv4_mapped or ip.sixtofour
+    if any(ip in n for n in _IPV4_INSIDE):
+        return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    return None
 
 
 def _is_public(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     if isinstance(ip, ipaddress.IPv6Address):
-        if ip in _NAT64_LOCAL:
+        if ip in _NAT64_LOCAL or ip in _SITE_LOCAL:
             return False
-        inner = ip.ipv4_mapped or ip.sixtofour or _nat64(ip)
+        inner = _inner_ipv4(ip)
         if inner is not None:
             return _is_public(inner)
         if ip.teredo:
@@ -215,7 +248,8 @@ async def _fetch(url: str, allow) -> tuple[str, bytes]:
         for _ in range(MAX_REDIRECTS + 1):
             try:
                 r = await _get_once(client, current, allow)
-            except httpx.HTTPError as e:
+            except (httpx.HTTPError, httpx.InvalidURL) as e:
+                # InvalidURL isn't an HTTPError: an address httpx can't write.
                 raise CoverUnavailable("no answer") from e
             try:
                 if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("location"):

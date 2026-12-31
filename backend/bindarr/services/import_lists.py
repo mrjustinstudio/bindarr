@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 import httpx
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from .. import db
@@ -737,20 +738,25 @@ def save_entries(session: Session, lst: ImportList, entries: list[ListEntry]) ->
     }
     new = 0
     for e in entries:
-        if e.key in known:
+        key = e.key[:256]  # stored trimmed, so compared trimmed
+        if key in known:
             continue
-        known.add(e.key)
-        session.add(
-            ImportListItem(
+        known.add(key)
+        # Insert-or-keep: the lists loop and "Sync now" can save the same
+        # list at once.
+        result = session.execute(
+            sqlite_insert(ImportListItem)
+            .values(
                 list_id=lst.id,
-                item_key=e.key[:256],
+                item_key=key,
                 title=e.title[:512],
                 author=(e.author or None) and e.author[:256],
                 isbn13=e.isbn13,
                 status="pending",
             )
+            .on_conflict_do_nothing(index_elements=[ImportListItem.list_id, ImportListItem.item_key])
         )
-        new += 1
+        new += result.rowcount or 0
     session.flush()
     return new
 

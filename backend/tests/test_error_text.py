@@ -58,3 +58,43 @@ def test_the_details_go_to_the_log(monkeypatch, caplog, finder):
     with caplog.at_level("WARNING", logger="bindarr.api.system"):
         getattr(system, finder)()
     assert any(r.exc_info for r in caplog.records)
+
+
+# --- addresses in connection errors (0.8.0-beta.2) ----------------------------------
+
+SECRET_URL = "https://user:NOT-A-REAL-PASS@hooks.invalid/api/webhooks/1/NOT-A-REAL-SECRET?key=NOT-A-REAL-KEY"
+
+
+def test_error_text_keeps_the_host_and_drops_the_rest():
+    from bindarr.services.logbuffer import error_text
+
+    out = error_text(f"Client error '401 Unauthorized' for url '{SECRET_URL}'")
+    assert "hooks.invalid" in out and "401 Unauthorized" in out
+    assert "NOT-A-REAL" not in out
+    assert error_text("All connection attempts failed") == "All connection attempts failed"
+    assert "NOT-A-REAL" not in error_text("apikey=NOT-A-REAL-KEY")
+
+
+def test_a_prowlarr_test_failure_keeps_no_secret(monkeypatch):
+    from bindarr.api import indexers
+
+    class Prowlarr:
+        async def test(self):
+            raise httpx.ConnectError(f"refused for {SECRET_URL}")
+
+        async def list_indexers(self):
+            raise httpx.ConnectError(f"refused for {SECRET_URL}")
+
+    monkeypatch.setattr(indexers.ProwlarrIndexer, "from_config", classmethod(lambda cls: Prowlarr()))
+    for out in (asyncio.run(indexers.test_prowlarr()), asyncio.run(indexers.prowlarr_indexers())):
+        assert out["error"] and "refused" in out["error"] and "NOT-A-REAL" not in out["error"]
+
+
+def test_a_webhook_test_failure_keeps_no_secret():
+    from bindarr.api import notifications
+
+    async def send():
+        raise httpx.ConnectError(f"refused for {SECRET_URL}")
+
+    out = asyncio.run(notifications._result(send(), "Discord"))
+    assert out["ok"] is False and "NOT-A-REAL" not in out["error"]

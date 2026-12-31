@@ -12,6 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy.exc import IntegrityError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import __version__, urlbase, words
@@ -100,6 +101,9 @@ async def lifespan(app: FastAPI):
     from .api.system import remove_probe_rows
 
     remove_probe_rows()  # rows an older build's health check left behind
+    from .services.old_errors import redact_stored_errors
+
+    redact_stored_errors()  # passkeys in failure text older builds stored
     base = urlbase.load()
     if base:
         log.info("Serving under URL base %s", base)
@@ -154,6 +158,21 @@ async def _too_big(_request, _exc: OverflowError):
     from fastapi.responses import JSONResponse
 
     return JSONResponse(status_code=422, content=words.error_body(words.keep("That number is too big.")))
+
+
+@app.exception_handler(IntegrityError)
+async def _saved_twice(request, exc: IntegrityError):
+    """A unique key written twice at once, past every insert-or-update (a
+    safety net: none is known to reach here). 409 with words, never a 500,
+    and still logged as an error so it can be found and fixed."""
+    from fastapi.responses import JSONResponse
+
+    # Only the database's own words and the route: never the whole error,
+    # whose text can hold the values being saved.
+    log.error("conflicting save on %s %s: %s", request.method, request.url.path,
+              getattr(exc, "orig", None) or type(exc).__name__)
+    return JSONResponse(status_code=409, content=words.error_body(words.keep(
+        "That was saved twice at the same moment. Reload the page and try again.")))
 
 
 def _validation_errors(exc: RequestValidationError) -> list[dict]:

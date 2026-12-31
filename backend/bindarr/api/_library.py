@@ -15,6 +15,7 @@ from typing import Literal
 import httpx
 from fastapi import HTTPException, Query
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..download import DownloadClientUnavailable, get_active_client
@@ -23,6 +24,7 @@ from ..models import Author, Book, BookStatus, Edition, Grab, GrabStatus, MediaF
 from ..services import book_status, import_lists, library_folders, release_cache
 from ..services import author_monitor, indexer_status, notifications, search_backoff, seeding, still_looking
 from ..services.dates import parse_partial_date
+from ..services.logbuffer import error_text, redact
 from ..services.import_pipeline import extract_info_hash
 from ..words import tr
 
@@ -377,8 +379,18 @@ def add_book(session: Session, format_kind: FormatKind, payload: CandidateIn) ->
 
     Idempotent on (provider, foreign_id) — if it exists, we just enable the
     requested want flag (and any opt-in second format). Useful for "Add to
-    Audiobooks" on a book already in eBooks.
+    Audiobooks" on a book already in eBooks. Two adds of the same new book at
+    once (a double click, or a reading list and a person) both end with the
+    one book: the second finds the first's row and only sets its want flag.
     """
+    try:
+        return _add_book(session, format_kind, payload)
+    except IntegrityError:
+        session.rollback()
+        return _add_book(session, format_kind, payload)
+
+
+def _add_book(session: Session, format_kind: FormatKind, payload: CandidateIn) -> Book:
     existing = (
         session.query(Book)
         .filter(Book.metadata_provider == payload.provider, Book.foreign_id == payload.foreign_id)
@@ -614,7 +626,7 @@ async def search_releases(
             status_code=502, detail=tr("Prowlarr returned {status}", status=e.response.status_code)
         ) from e
     except httpx.HTTPError as e:
-        raise HTTPException(status_code=502, detail=tr("Prowlarr connection failed: {reason}", reason=str(e))) from e
+        raise HTTPException(status_code=502, detail=tr("Prowlarr connection failed: {reason}", reason=error_text(e))) from e
     release_cache.put(book_id, format_kind, releases)
     return releases
 
@@ -622,9 +634,13 @@ async def search_releases(
 def _pause_if_refused(session: Session, book: Book, payload: GrabIn, e: Exception) -> None:
     """A refusal by the indexer (429 or 5xx) pauses it for the sweep too, and
     the answer says until when."""
-    if not indexer_status.is_refusal(str(e)):
+    raw = str(e)
+    if not indexer_status.is_refusal(raw):
         return
-    status = indexer_status.record_failure(session, payload.indexer, str(e))
+    # Kept (System > Status) and sent in the alert: the client's error can
+    # hold the tracker's download address with its passkey.
+    safe = redact(raw)
+    status = indexer_status.record_failure(session, payload.indexer, safe)
     session.commit()
     if status is None:
         return
@@ -634,7 +650,7 @@ def _pause_if_refused(session: Session, book: Book, payload: GrabIn, e: Exceptio
         indexer=status.name,
         paused_until=until,
         failures=status.failures,
-        reason=str(e)[:300],
+        reason=safe[:300],
         book_title=book.title,
         release_title=payload.title or None,
     )
@@ -642,7 +658,7 @@ def _pause_if_refused(session: Session, book: Book, payload: GrabIn, e: Exceptio
         status_code=502,
         detail=tr(
             "{error} {indexer} is paused until {until} (refusal {failures} in a row).",
-            error=str(e),
+            error=safe,
             indexer=status.name,
             until=until,
             failures=status.failures,
@@ -688,13 +704,13 @@ async def grab_release(
     except Exception as e:
         _pause_if_refused(session, book, payload, e)
         if isinstance(e, DownloadClientUnavailable):
-            raise HTTPException(status_code=502, detail=str(e)) from e
+            raise HTTPException(status_code=502, detail=error_text(e)) from e
         if isinstance(e, httpx.HTTPStatusError):
             raise HTTPException(
                 status_code=502, detail=tr("{client} returned {status}", client=client.label, status=e.response.status_code)
             ) from e
         if isinstance(e, httpx.HTTPError):
-            raise HTTPException(status_code=502, detail=tr("{client} connection failed: {reason}", client=client.label, reason=str(e))) from e
+            raise HTTPException(status_code=502, detail=tr("{client} connection failed: {reason}", client=client.label, reason=error_text(e))) from e
         raise
     indexer_status.record_success(session, payload.indexer)
 

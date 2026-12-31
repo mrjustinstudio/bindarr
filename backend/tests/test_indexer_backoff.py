@@ -299,3 +299,48 @@ async def test_a_refusal_is_still_seen_when_the_error_holds_a_key(_reset_db):
     with SessionLocal() as s:
         assert s.get(IndexerStatus, "PrivateBooks").paused_until is not None
         assert "NOT-A-REAL-KEY" not in s.query(Grab).one().error
+
+
+async def test_a_manual_grab_refusal_keeps_and_sends_no_passkey(monkeypatch, _reset_db):
+    from fastapi import HTTPException
+
+    from bindarr.api import _library
+
+    book = _book()
+    err = REFUSED_429 + " for url 'https://tracker.invalid/download.php?torrent_pass=NOT-A-REAL-PASS'"
+    monkeypatch.setattr(_library, "get_active_client", lambda: FakeClient(refuse={"PrivateBooks": err}))
+    payload = _library.GrabIn(
+        title="Dan Simmons - Hyperion [EPUB]",
+        download_url="http://prowlarr.invalid/PrivateBooks/x",
+        indexer="PrivateBooks",
+        protocol="torrent",
+    )
+    with SessionLocal() as s, pytest.raises(HTTPException) as raised:
+        await _library.grab_release(s, book, "ebook", payload)
+    assert "NOT-A-REAL-PASS" not in raised.value.detail
+    with SessionLocal() as s:
+        row = s.get(IndexerStatus, "PrivateBooks")
+        assert row.paused_until is not None and "NOT-A-REAL-PASS" not in row.last_error
+    assert _reset_db and all("NOT-A-REAL-PASS" not in str(ctx) for _, ctx in _reset_db)
+
+
+def test_keys_older_builds_stored_are_blanked_and_a_second_run_writes_nothing():
+    from bindarr.services import old_errors
+
+    book_id = _book()
+    with SessionLocal() as s:
+        s.add(Grab(book_id=book_id, release_title="r1", format=MediaFormat.EBOOK, status=GrabStatus.FAILED,
+                   error="refused: https://t.invalid/download.php?torrent_pass=NOT-A-REAL-PASS"))
+        s.add(Grab(book_id=book_id, release_title="r2", format=MediaFormat.EBOOK, status=GrabStatus.FAILED,
+                   error="torrent file is invalid"))
+        s.add(BlocklistEntry(book_id=book_id, format=MediaFormat.EBOOK, release_title="r1",
+                             reason="refused: passkey=NOT-A-REAL-PASS"))
+        s.add(IndexerStatus(name="PrivateBooks", failures=1, last_error="429 apikey=NOT-A-REAL-KEY"))
+        s.commit()
+    assert old_errors.redact_stored_errors() == 3
+    assert old_errors.redact_stored_errors() == 0
+    with SessionLocal() as s:
+        assert sorted(g.error for g in s.query(Grab)) == [
+            "refused: https://t.invalid/download.php?torrent_pass=***", "torrent file is invalid"]
+        assert s.query(BlocklistEntry).one().reason == "refused: passkey=***"
+        assert s.get(IndexerStatus, "PrivateBooks").last_error == "429 apikey=***"

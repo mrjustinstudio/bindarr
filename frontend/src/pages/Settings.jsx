@@ -146,8 +146,12 @@ function SettingsShell({ base, title, tabs = null, saves = null }) {
     setPendingProfiles((prev) => ({ ...prev, [kind]: profile }));
   }
 
+  // A ref, not only the state: a fast double click sends its second click
+  // before React draws the disabled button, and that would save twice.
+  const flushingRef = useRef(false);
   async function flush() {
-    if (dirtyCount === 0) return;
+    if (dirtyCount === 0 || flushingRef.current) return;
+    flushingRef.current = true;
     setFlushing(true);
     try {
       if (Object.keys(staged).length > 0) {
@@ -163,6 +167,7 @@ function SettingsShell({ base, title, tabs = null, saves = null }) {
     } catch (e) {
       toastError(e);
     } finally {
+      flushingRef.current = false;
       setFlushing(false);
     }
   }
@@ -315,16 +320,55 @@ function persistShowAdvanced(value) {
   }
 }
 
+// The bar stays in view while the page scrolls, unless it would take more
+// than a quarter of the visible page (a narrow window at a large text size,
+// where the buttons stack): then it scrolls away as before. While it sticks,
+// <main>'s scroll-padding-top is kept at its height, so a field reached with
+// Tab (or scrolled to) stops below the bar, not under it. Also says whether
+// the page has scrolled under the bar (for its edge).
+function useStickyBar(ref) {
+  const [sticky, setSticky] = useState(true);
+  const [stuck, setStuck] = useState(false);
+  useEffect(() => {
+    const bar = ref.current;
+    const main = bar?.closest('main');
+    if (!bar || !main) return undefined;
+    const measure = () => {
+      const fits = bar.offsetHeight <= main.clientHeight / 4;
+      setSticky(fits);
+      main.style.scrollPaddingTop = fits ? `${bar.offsetHeight + 8}px` : '';
+    };
+    const onScroll = () => setStuck(main.scrollTop > 0);
+    measure();
+    onScroll();
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
+    ro?.observe(bar);
+    ro?.observe(main);
+    main.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      ro?.disconnect();
+      main.removeEventListener('scroll', onScroll);
+      main.style.scrollPaddingTop = '';
+    };
+  }, [ref]);
+  return { sticky, stuck: sticky && stuck };
+}
+
 function SaveBar({ dirtyCount, flushing, showAdvanced, onToggleAdvanced, onSave, onDiscard }) {
-  // Top of /settings — operators see the Save / Advanced affordances
-  // before they've scrolled past any tab content. Goes greyed when
-  // there's nothing to save.
+  // Top of /settings, and it stays in view while the page scrolls (as
+  // Radarr's toolbar does): Save / Discard / Advanced are always one click
+  // away on a long page. Goes greyed when there's nothing to save.
   const hasChanges = dirtyCount > 0;
+  const ref = useRef(null);
+  const { sticky, stuck } = useStickyBar(ref);
   return (
     <div
+      ref={ref}
       role="region"
       aria-label={t('Settings save bar')}
-      className="flex items-center gap-2 flex-wrap"
+      className={`${sticky ? 'sticky -top-4 md:-top-6 z-20' : ''} -mx-4 md:-mx-6 px-4 md:px-6 py-2 -my-2 flex items-center gap-2 flex-wrap bg-zinc-50 dark:bg-zinc-950 border-b ${
+        stuck ? 'border-zinc-200 dark:border-zinc-800' : 'border-transparent'
+      }`}
     >
       <button
         type="button"

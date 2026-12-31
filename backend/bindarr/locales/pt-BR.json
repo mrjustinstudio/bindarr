@@ -479,5 +479,6 @@
   "Bindarr couldn't read the library disk. The log has the details.": "O Bindarr não conseguiu ler o disco da biblioteca. Os detalhes estão no log.",
   "Bindarr couldn't write to its database. The log has the details.": "O Bindarr não conseguiu gravar no banco de dados. Os detalhes estão no log.",
   "The download client didn't answer. The log has the details.": "O cliente de download não respondeu. Os detalhes estão no log.",
-  "The import failed. The log has the details.": "A importação falhou. Os detalhes estão no log."
+  "The import failed. The log has the details.": "A importação falhou. Os detalhes estão no log.",
+  "That was saved twice at the same moment. Reload the page and try again.": "Isso foi salvo duas vezes no mesmo momento. Recarregue a página e tente de novo."
 }
